@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#120a0d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Déjà bu">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Ton carnet de dégustation : scanne, et sache tout de suite si tu l'as aimé.">
+<title>Déjà bu</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body data-ecran="scan">
+
+<div id="camera" class="camera"><video id="video" playsinline muted autoplay></video></div>
+
+<!-- SCAN -->
+<section id="ecran-scan" class="ecran ecran-scan">
+  <header class="scan-haut">
+    <div class="marque">Déjà bu</div>
+    <button id="pastille-rafale" class="pastille-rafale" data-action="rafale" hidden><span data-icone="rafale"></span>Rafale · <b id="rafale-compte">0</b></button>
+    <button id="btn-torche" class="btn-rond" data-action="torche" aria-label="Lampe de poche" hidden><span data-icone="torche"></span></button>
+  </header>
+
+  <div id="banniere-installer" class="banniere" hidden>
+    <p><b>Installe Déjà bu sur ton écran d'accueil.</b> Touche <span data-icone="partager" class="ico-inline"></span> Partager, puis « Sur l'écran d'accueil ». Ton carnet vivra dans l'appli installée, pas dans Safari.</p>
+    <button class="btn-texte" data-action="fermer-banniere">OK</button>
+  </div>
+
+  <div class="viseur" aria-hidden="true"><div class="viseur-cadre"><i></i><i></i><i></i><i></i><div class="viseur-laser"></div></div></div>
+
+  <div class="scan-bas">
+    <p id="scan-message" class="scan-message">Vise le code-barres de la bouteille</p>
+    <div id="scan-attache" class="scan-attache" hidden>
+      <span id="scan-attache-texte"></span>
+      <button class="btn-texte" data-action="annuler-attache">Annuler</button>
+    </div>
+    <button class="lien-discret" data-action="taper-code">Le code ne passe pas? Le taper</button>
+    <nav class="dock">
+      <button class="dock-btn" data-action="aller-carnet"><span data-icone="carnet"></span><span>Carnet</span></button>
+      <button id="btn-rafale" class="dock-btn" data-action="rafale"><span data-icone="rafale"></span><span>Rafale</span></button>
+      <button class="dock-btn" data-action="memoire"><span data-icone="memoire"></span><span>De mémoire</span></button>
+    </nav>
+  </div>
+
+  <div id="scan-erreur" class="scan-erreur" hidden>
+    <span data-icone="camera" class="ico-grand"></span>
+    <h2>Appareil photo non disponible</h2>
+    <p id="scan-erreur-texte"></p>
+    <button class="btn btn-plein" data-action="cam-reessayer">Réessayer</button>
+    <label class="btn btn-contour">Photographier le code<input id="input-photo-code" type="file" accept="image/*" capture="environment" hidden></label>
+    <button class="btn btn-contour" data-action="taper-code">Taper le code</button>
+    <button class="btn-texte" data-action="aller-carnet" style="justify-content:center">Ouvrir mon carnet</button>
+  </div>
+</section>
+
+<!-- VERDICT -->
+<section id="ecran-verdict" class="ecran ecran-verdict"><div id="verdict-contenu" class="verdict-contenu"></div></section>
+
+<!-- AJOUT / MODIFICATION -->
+<section id="ecran-form" class="ecran ecran-form">
+  <div id="form-photo" class="form-photo">
+    <header class="barre barre-transparente">
+      <button class="btn-texte" data-action="form-annuler">Annuler</button>
+      <div class="barre-titre">Nouveau produit</div>
+      <span class="barre-espace"></span>
+    </header>
+    <div class="photo-milieu">
+      <div class="photo-cadre" aria-hidden="true"></div>
+    </div>
+    <div class="photo-bas">
+      <p class="photo-consigne">Pas encore dans ton carnet.<br><b>Photographie l'étiquette.</b></p>
+      <p id="form-photo-code" class="code-mini"></p>
+      <div class="photo-actions">
+        <button class="btn-texte" id="btn-sans-photo" data-action="form-sans-photo">Sans photo</button>
+        <button class="declencheur" data-action="form-declencher" aria-label="Prendre la photo"></button>
+        <label class="declencheur" id="declencheur-alt" for="input-photo-capture" aria-label="Prendre la photo" hidden></label>
+        <label class="btn-texte">Album<input id="input-photo-album" type="file" accept="image/*" hidden></label>
+      </div>
+    </div>
+  </div>
+
+  <div id="form-saisie" class="form-saisie">
+    <header class="barre">
+      <button class="btn-texte" data-action="form-annuler">Annuler</button>
+      <div class="barre-titre" id="form-titre">Nouveau produit</div>
+      <button class="btn-texte fort" id="btn-form-enregistrer" data-action="form-enregistrer">Enregistrer</button>
+    </header>
+    <div class="form-defile">
+      <div class="form-tete">
+        <button id="form-vignette" class="vignette-form" data-action="form-reprendre-photo" aria-label="Photo de l'étiquette"></button>
+        <div class="form-tete-texte">
+          <div id="form-code" class="code-mini"></div>
+          <div id="form-ocr" class="suggestions"></div>
+        </div>
+      </div>
+      <label class="champ"><span>Nom</span><input id="f-nom" type="text" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="Ex. Domaine du Bout, La Cuvée"></label>
+      <div id="form-liens" class="liens"></div>
+      <p id="form-indice" class="indice">Un tap sur ton verdict et c'est noté.</p>
+      <div class="verdicts" id="form-verdicts"></div>
+      <details id="form-plus" class="plus">
+        <summary>Plus de détails <small>(facultatif)</small></summary>
+        <label class="champ"><span>Producteur</span><input id="f-producteur" type="text" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="next"></label>
+        <div class="champ-duo">
+          <label class="champ"><span>Millésime</span><input id="f-millesime" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="2022"></label>
+          <label class="champ"><span>Catégorie</span>
+            <select id="f-categorie"><option value="vin">Vin</option><option value="biere">Bière</option><option value="cidre">Cidre</option><option value="autre">Autre</option></select>
+          </label>
+        </div>
+        <label class="champ"><span>Note</span><input id="f-note" type="text" maxlength="160" autocomplete="off" enterkeyhint="done" placeholder="Une ligne : avec quoi, chez qui, pourquoi"></label>
+      </details>
+    </div>
+  </div>
+  <input id="input-photo-capture" type="file" accept="image/*" capture="environment" hidden>
+</section>
+
+<!-- CARNET -->
+<section id="ecran-carnet" class="ecran ecran-carnet">
+  <header class="barre">
+    <button class="btn-texte" data-action="aller-scan"><span data-icone="camera"></span>Scanner</button>
+    <div class="barre-titre">Mon carnet</div>
+    <button class="btn-icone" data-action="aller-reglages" aria-label="Réglages et sauvegarde"><span data-icone="reglages"></span></button>
+  </header>
+  <div class="carnet-outils">
+    <label class="recherche"><span data-icone="recherche"></span><input id="recherche" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Chercher un nom, un producteur, une note"></label>
+    <div id="filtres" class="filtres"></div>
+  </div>
+  <div class="carnet-defile">
+    <div id="rappel-sauvegarde"></div>
+    <ul id="liste" class="liste"></ul>
+    <button class="btn btn-contour btn-large" data-action="memoire"><span data-icone="memoire"></span>Ajouter un produit de mémoire</button>
+  </div>
+  <button class="fab" data-action="aller-scan" aria-label="Scanner"><span data-icone="camera"></span></button>
+</section>
+
+<!-- FICHE -->
+<section id="ecran-fiche" class="ecran ecran-fiche">
+  <header class="barre">
+    <button class="btn-texte" data-action="fiche-retour"><span data-icone="retour"></span><span id="fiche-retour-texte">Carnet</span></button>
+    <div class="barre-titre"></div>
+    <button class="btn-texte fort" data-action="fiche-modifier">Modifier</button>
+  </header>
+  <div id="fiche-contenu" class="fiche-defile"></div>
+  <input id="input-photo-fiche" type="file" accept="image/*" capture="environment" hidden>
+</section>
+
+<!-- RÉGLAGES -->
+<section id="ecran-reglages" class="ecran ecran-reglages">
+  <header class="barre">
+    <button class="btn-texte" data-action="aller-carnet"><span data-icone="retour"></span>Carnet</button>
+    <div class="barre-titre">Réglages</div>
+    <span class="barre-espace"></span>
+  </header>
+  <div id="reglages-contenu" class="reglages-defile"></div>
+  <input id="input-import" type="file" accept="application/json,.json" hidden>
+</section>
+
+<div id="feuille" class="feuille" hidden><div class="feuille-boite" id="feuille-boite"></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript><p style="padding:2rem;color:#fff">Déjà bu a besoin de JavaScript.</p></noscript>
+</body>
+</html>

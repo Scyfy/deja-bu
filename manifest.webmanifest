@@ -1,0 +1,17 @@
+{
+  "name": "Déjà bu",
+  "short_name": "Déjà bu",
+  "description": "Ton carnet de dégustation : scanne, et sache tout de suite si tu l'as aimé.",
+  "lang": "fr-CA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#120a0d",
+  "theme_color": "#120a0d",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

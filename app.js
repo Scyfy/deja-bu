@@ -1,0 +1,1081 @@
+// Déjà bu : l'appli. Scanne, et sache tout de suite si tu l'as aimé.
+import * as bd from './db.js';
+import * as scan from './scanner.js';
+import * as ocr from './ocr.js';
+
+const VERSION = '0.1.0';
+const OCR_VERSION = 'fra-7';
+
+const VERDICTS = {
+  aime:      { mot: 'Aimé',      liste: 'Aimés',     phrase: "Tu l'as aimé. Vas-y." },
+  correct:   { mot: 'Correct',   liste: 'Correct',   phrase: 'Correct, sans plus.' },
+  pas_aime:  { mot: 'Pas aimé',  liste: 'Pas aimés', phrase: "Tu ne l'as pas aimé. Remets-le sur la tablette." },
+  a_essayer: { mot: 'À essayer', liste: 'À essayer', phrase: "Tu voulais l'essayer. C'est le moment?" },
+};
+const ORDRE = ['aime', 'correct', 'pas_aime', 'a_essayer'];
+const CATEGORIES = { vin: 'Vin', biere: 'Bière', cidre: 'Cidre', autre: 'Autre' };
+
+const S = (d, plein) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="${plein ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONES = {
+  carnet: S('<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/><path d="M9 7.5h6"/>'),
+  rafale: S('<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/>'),
+  memoire: S('<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 2 2"/>'),
+  camera: S('<path d="M3.5 8.5A1.5 1.5 0 0 1 5 7h2.5L9 4.5h6L16.5 7H19a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/><circle cx="12" cy="12.5" r="3.5"/>'),
+  reglages: S('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  torche: S('<path d="M7 3h10v4l-2.5 3.5V21h-5V10.5L7 7z"/><path d="M12 13.5v2.5"/>'),
+  recherche: S('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+  code: S('<path d="M4 6v12M7.5 6v12M10 6v12M13.5 6v12M16 6v12M20 6v12"/>'),
+  retour: S('<path d="m15 5-7 7 7 7"/>'),
+  partager: S('<path d="M12 15V3.5M8 7.5l4-4 4 4"/><path d="M6 11H5v9.5h14V11h-1"/>'),
+  importer: S('<path d="M12 3.5V15M8 11l4 4 4-4"/><path d="M6 11H5v9.5h14V11h-1"/>'),
+  poubelle: S('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13.5h10L18 7M9 7V4h6v3"/>'),
+  aime: S('<path d="M12 20.5s-7.5-4.6-7.5-10.4A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.4-7.5 10.4z"/>', true),
+  correct: S('<circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/>'),
+  pas_aime: S('<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>'),
+  a_essayer: S('<path d="M7 3.5h10v17l-5-3.8-5 3.8z"/>'),
+};
+const ico = n => ICONES[n] || '';
+
+// ---------- Outils ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const maintenant = () => new Date().toISOString();
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const nomDe = p => (p && p.nom) || 'Sans nom';
+function dateCourte(iso) {
+  try { return new Date(iso).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; }
+}
+const PREF = {
+  get(k, d) { try { const v = localStorage.getItem('dejabu.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('dejabu.' + k, JSON.stringify(v)); } catch { /* plein ou privé */ } },
+};
+const estInstallee = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+const estIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// ---------- État ----------
+const etat = {
+  ecran: 'scan',
+  produits: [],
+  parId: new Map(),
+  parCode: new Map(),
+  rafale: false,
+  rafaleCompte: 0,
+  filtre: 'tout',
+  recherche: '',
+  courant: null,
+  retourFiche: 'carnet',
+  verdictChanger: false,
+  form: null,
+  attacheA: null,
+  ignorer: { code: null, jusqua: 0 },
+  dernierCode: null,
+  cameraOk: null,
+  arretCamera: null,
+  reg: null,
+  majEnAttente: false,
+  urlPhoto: null,
+};
+
+function indexer() {
+  etat.parId = new Map(etat.produits.map(p => [p.id, p]));
+  etat.parCode = new Map();
+  for (const p of etat.produits) for (const c of p.codes || []) etat.parCode.set(c, p);
+}
+
+async function persister(p, photos = []) {
+  await bd.enregistrer(p, photos);
+  if (!etat.parId.has(p.id)) etat.produits.push(p);
+  indexer();
+}
+
+async function photoPourBd(id, blob) {
+  return { id, type: blob.type || 'image/jpeg', donnees: await blob.arrayBuffer() };
+}
+
+function changerVerdict(p, v) {
+  if (!VERDICTS[v] || p.verdict === v) return false;
+  const t = maintenant();
+  p.verdict = v;
+  p.verdictLe = t;
+  p.majLe = t;
+  p.historique = [...(p.historique || []), { d: t, v }].slice(-20);
+  return true;
+}
+
+// ---------- Navigation et caméra ----------
+const besoinCamera = () => etat.ecran === 'scan' || (etat.ecran === 'form' && etat.form && etat.form.etape === 'photo');
+
+function aller(ecran) {
+  etat.ecran = ecran;
+  document.body.dataset.ecran = ecran;
+  const r = RENDUS[ecran];
+  if (r) r();
+  majCamera();
+  rechargerSiCalme();
+}
+
+let promesseCamera = null;
+async function allumerCamera() {
+  if (scan.cameraActive()) { etat.cameraOk = true; return; }
+  if (promesseCamera) return promesseCamera;
+  promesseCamera = (async () => {
+    try {
+      await scan.demarrerCamera(PREF.get('camera', '') || undefined);
+      etat.cameraOk = true;
+      afficherErreurCamera(null);
+      $('#btn-torche').hidden = !scan.torcheOfferte();
+      $('#btn-torche').classList.remove('actif');
+    } catch (e) {
+      console.warn('Caméra', e);
+      etat.cameraOk = false;
+      afficherErreurCamera(e);
+    } finally {
+      promesseCamera = null;
+    }
+  })();
+  return promesseCamera;
+}
+
+async function majCamera() {
+  const visible = document.visibilityState === 'visible';
+  if (besoinCamera() && visible) {
+    clearTimeout(etat.arretCamera);
+    etat.arretCamera = null;
+    await allumerCamera();
+    document.body.dataset.camera = besoinCamera() && etat.cameraOk ? 'on' : 'off';
+    if (etat.ecran === 'scan' && etat.cameraOk) scan.lancerLecture(); else scan.arreterLecture();
+    if (etat.ecran === 'form') majPhotoEtape();
+  } else {
+    document.body.dataset.camera = 'off';
+    scan.arreterLecture();
+    if (scan.cameraActive() && !etat.arretCamera) {
+      etat.arretCamera = setTimeout(() => {
+        etat.arretCamera = null;
+        if (!besoinCamera()) scan.arreterCamera();
+      }, 45000);
+    }
+  }
+}
+
+function messageErreurCamera(e) {
+  switch (e && e.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return "L'accès à l'appareil photo a été refusé. Sur iPhone : Réglages > Apps > Safari > Appareil photo (ou Réglages > Safari, selon ta version d'iOS), choisis « Demander » ou « Autoriser », puis rouvre Déjà bu.";
+    case 'InsecureError':
+      return "Cette page doit être ouverte par une adresse https pour avoir accès à l'appareil photo.";
+    case 'NotFoundError':
+    case 'OverconstrainedError':
+      return 'Aucun appareil photo trouvé sur cet appareil.';
+    case 'NotReadableError':
+    case 'AbortError':
+      return "L'appareil photo est occupé par une autre appli. Ferme-la, puis réessaie.";
+    default:
+      return `L'appareil photo ne répond pas (${esc((e && e.name) || 'erreur')}). Tu peux photographier ou taper le code.`;
+  }
+}
+
+function afficherErreurCamera(e) {
+  $('#scan-erreur').hidden = !e;
+  if (e) $('#scan-erreur-texte').textContent = messageErreurCamera(e);
+}
+
+// ---------- Lecture d'un code ----------
+function ignorer(code, ms) { if (code) etat.ignorer = { code, jusqua: Date.now() + ms }; }
+
+function signalLu() {
+  document.body.classList.add('code-lu');
+  setTimeout(() => document.body.classList.remove('code-lu'), 450);
+  if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(30);
+}
+
+function surCode(code, { force = false } = {}) {
+  if (!force) {
+    if (etat.ecran !== 'scan') return;
+    if (etat.ignorer.code === code && Date.now() < etat.ignorer.jusqua) return;
+  }
+  scan.arreterLecture();
+  signalLu();
+  etat.dernierCode = code;
+  if (etat.attacheA) { attacherCode(code); return; }
+  const p = etat.parCode.get(code);
+  if (etat.rafale) {
+    if (p) {
+      toastVerdict(p, 'Déjà noté');
+      ignorer(code, 4000);
+      if (etat.ecran === 'scan' && etat.cameraOk) scan.lancerLecture();
+    } else ouvrirForm({ source: 'scan', code });
+    return;
+  }
+  if (p) { ignorer(code, 2500); montrerVerdict(p.id); }
+  else ouvrirForm({ source: 'scan', code });
+}
+
+async function attacherCode(code) {
+  const p = etat.parId.get(etat.attacheA);
+  etat.attacheA = null;
+  majAttache();
+  if (!p) { aller('scan'); return; }
+  const autre = etat.parCode.get(code);
+  if (autre && autre.id === p.id) { toast('Ce code est déjà sur cette fiche.'); ouvrirFiche(p.id); return; }
+  if (autre) {
+    if (!confirm(`Ce code est déjà associé à « ${nomDe(autre)} ». Le déplacer vers « ${nomDe(p)} »?`)) { ouvrirFiche(p.id); return; }
+    autre.codes = (autre.codes || []).filter(c => c !== code);
+    autre.majLe = maintenant();
+    await persister(autre);
+  }
+  p.codes = [...(p.codes || []), code];
+  p.majLe = maintenant();
+  await persister(p);
+  toast('Code ajouté à la fiche.');
+  ouvrirFiche(p.id);
+}
+
+function majAttache() {
+  const p = etat.attacheA && etat.parId.get(etat.attacheA);
+  $('#scan-attache').hidden = !p;
+  $('#scan-message').hidden = !!p;
+  if (p) $('#scan-attache-texte').textContent = `Scanne le code à ajouter à « ${nomDe(p)} »`;
+}
+
+function majRafale() {
+  $('#pastille-rafale').hidden = !etat.rafale;
+  $('#rafale-compte').textContent = etat.rafaleCompte;
+  $('#btn-rafale').classList.toggle('actif', etat.rafale);
+  $('#scan-message').textContent = etat.rafale
+    ? 'Rafale : scanne, photo, nom, verdict, et on enchaîne'
+    : 'Vise le code-barres de la bouteille';
+}
+
+// ---------- Rendu : verdict ----------
+function vignette(p) {
+  return p && p.vignette ? `<img src="${esc(p.vignette)}" alt="">` : `<div class="vignette-vide">${ico('camera')}</div>`;
+}
+
+function boutonsVerdict(courant, action, liste = ORDRE) {
+  return liste.map(v => `<button class="btn-verdict ${v}${v === courant ? ' choisi' : ''}" data-action="${action}" data-verdict="${v}">${ico(v)}<span>${VERDICTS[v].mot}</span></button>`).join('');
+}
+
+function montrerVerdict(id) {
+  etat.courant = id;
+  etat.verdictChanger = false;
+  aller('verdict');
+}
+
+function rendreVerdict() {
+  const p = etat.parId.get(etat.courant);
+  const el = $('#verdict-contenu');
+  if (!p) { el.innerHTML = ''; return; }
+  const v = VERDICTS[p.verdict] || VERDICTS.correct;
+  const sous = [p.producteur, p.millesime, `noté le ${dateCourte(p.verdictLe || p.majLe)}`].filter(Boolean).map(esc).join(' · ');
+  let choix = '';
+  if (p.verdict === 'a_essayer' && !etat.verdictChanger) {
+    choix = `<p class="verdict-phrase" style="margin:0">Tu l'as goûté?</p><div class="verdicts compact trois">${boutonsVerdict(null, 'verdict-choisir', ['aime', 'correct', 'pas_aime'])}</div>`;
+  } else if (etat.verdictChanger) {
+    choix = `<div class="verdicts compact selecteur">${boutonsVerdict(p.verdict, 'verdict-choisir')}</div>`;
+  }
+  el.className = 'verdict-contenu v-fond-' + p.verdict;
+  el.innerHTML = `
+    <div class="verdict-haut">
+      <div class="verdict-ico">${ico(p.verdict)}</div>
+      <div class="verdict-mot">${v.mot}</div>
+      <p class="verdict-phrase">${v.phrase}</p>
+      <div class="verdict-produit">${vignette(p)}
+        <div><div class="verdict-nom">${esc(nomDe(p))}</div><div class="verdict-sous">${sous}</div>${p.note ? `<div class="verdict-note">${esc(p.note)}</div>` : ''}</div>
+      </div>
+    </div>
+    <div class="verdict-bas">
+      ${choix}
+      <div class="rangee">
+        <button class="btn btn-contour" data-action="verdict-changer">${etat.verdictChanger ? 'Garder' : 'Changer'}</button>
+        <button class="btn btn-contour" data-action="ouvrir-fiche" data-id="${esc(p.id)}">Fiche</button>
+      </div>
+      <button class="btn btn-scanner" data-action="aller-scan">${ico('camera')}Scanner un autre</button>
+    </div>`;
+}
+
+// ---------- Formulaire : ajout et modification ----------
+function ouvrirForm({ source, code = null, produit = null }) {
+  const modif = !!produit;
+  etat.form = {
+    mode: modif ? 'modifier' : 'creer',
+    source,
+    code,
+    id: modif ? produit.id : null,
+    nom: modif ? produit.nom || '' : '',
+    producteur: modif ? produit.producteur || '' : '',
+    millesime: modif ? produit.millesime || '' : '',
+    note: modif ? produit.note || '' : '',
+    categorie: modif ? produit.categorie || 'vin' : PREF.get('categorie', 'vin'),
+    verdict: modif ? produit.verdict : null,
+    photo: null,
+    vignette: modif ? produit.vignette || null : null,
+    suggestions: [],
+    ocrEtat: 'aucun',
+    jeton: 0,
+    cible: 'nom',
+    occupe: false,
+    etape: source === 'scan' && !modif ? 'photo' : 'saisie',
+  };
+  remplirForm();
+  aller('form');
+  if (etat.form.etape === 'saisie' && !modif) $('#f-nom').focus();
+}
+
+function remplirForm() {
+  const f = etat.form;
+  const titre = f.mode === 'modifier' ? 'Modifier' : etat.rafale ? `Rafale · ${etat.rafaleCompte + 1}` : 'Nouveau produit';
+  $('#form-titre').textContent = titre;
+  $('#form-photo .barre-titre').textContent = titre;
+  $('#f-nom').value = f.nom;
+  $('#f-producteur').value = f.producteur;
+  $('#f-millesime').value = f.millesime;
+  $('#f-note').value = f.note;
+  $('#f-categorie').value = f.categorie;
+  $('#f-nom').closest('.champ').classList.remove('erreur');
+  $('#form-plus').open = f.mode === 'modifier';
+  $('#btn-form-enregistrer').hidden = f.mode !== 'modifier';
+  $('#form-indice').textContent = f.mode === 'modifier' ? 'Choisis le verdict, puis Enregistrer.' : "Un tap sur ton verdict et c'est noté.";
+  $('#form-code').textContent = f.code ? `Code ${f.code}` : f.mode === 'creer' ? 'Sans code-barres (de mémoire)' : '';
+  $('#form-photo-code').textContent = f.code ? `Code ${f.code}` : '';
+  majBoutonsForm();
+  majVignetteForm();
+  majSuggestions();
+  majLiens();
+  setEtape(f.etape);
+}
+
+function setEtape(e) {
+  const f = etat.form;
+  if (!f) return;
+  f.etape = e;
+  $('#ecran-form').dataset.etape = e;
+  majPhotoEtape();
+  if (etat.ecran === 'form') majCamera();
+}
+
+function majPhotoEtape() {
+  const f = etat.form;
+  if (!f) return;
+  const sansCamera = etat.cameraOk === false;
+  $('#form-photo .declencheur').hidden = sansCamera;
+  $('#declencheur-alt').hidden = !sansCamera;
+  $('#btn-sans-photo').textContent = f.mode === 'modifier' || f.vignette ? 'Retour' : 'Sans photo';
+}
+
+function majBoutonsForm() {
+  const f = etat.form;
+  const el = $('#form-verdicts');
+  el.className = 'verdicts' + (f.mode === 'modifier' ? ' selecteur' : '');
+  el.innerHTML = boutonsVerdict(f.mode === 'modifier' ? f.verdict : null, 'form-verdict');
+}
+
+function majVignetteForm() {
+  const f = etat.form;
+  $('#form-vignette').innerHTML = f.vignette ? `<img src="${esc(f.vignette)}" alt="">` : `<span>${ico('camera')}Photo</span>`;
+}
+
+function majSuggestions() {
+  const f = etat.form;
+  const el = $('#form-ocr');
+  if (!f) { el.innerHTML = ''; return; }
+  if (f.ocrEtat === 'lecture') el.innerHTML = '<span class="etat">Lecture de l\'étiquette…</span>';
+  else if (f.ocrEtat === 'rien') el.innerHTML = '<span class="etat">Rien de lisible sur la photo : tape le nom.</span>';
+  else if (f.ocrEtat === 'erreur') el.innerHTML = '<span class="etat">Lecture indisponible : tape le nom.</span>';
+  else if (f.ocrEtat === 'ok') {
+    el.innerHTML = '<span class="etat">Touche les mots à garder :</span>' + f.suggestions.map((s, i) => `<button class="puce" data-action="puce" data-i="${i}">${esc(s)}</button>`).join('');
+  } else el.innerHTML = '';
+}
+
+function majLiens() {
+  const f = etat.form;
+  const el = $('#form-liens');
+  if (!f || f.mode === 'modifier') { el.innerHTML = ''; return; }
+  const q = norm(f.nom);
+  if (q.length < 3) { el.innerHTML = ''; return; }
+  const mots = q.split(' ');
+  const trouves = etat.produits.filter(p => mots.every(m => norm(`${p.nom} ${p.producteur || ''}`).includes(m))).slice(0, 3);
+  if (!trouves.length) { el.innerHTML = ''; return; }
+  const action = f.code ? 'Toucher pour y associer ce code' : 'Déjà là : toucher pour ouvrir la fiche';
+  el.innerHTML = `<div class="liens-titre">Déjà dans ton carnet?</div>` + trouves.map(p => `
+    <button class="lien-produit" data-action="form-lien" data-id="${esc(p.id)}">${vignette(p)}
+      <span class="t"><span class="n">${esc(nomDe(p))}</span><br><span class="a">${action}</span></span>
+      <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span>
+    </button>`).join('');
+}
+
+function lireChamps() {
+  const f = etat.form;
+  f.nom = $('#f-nom').value.trim();
+  f.producteur = $('#f-producteur').value.trim();
+  f.millesime = $('#f-millesime').value.trim();
+  f.note = $('#f-note').value.trim();
+  f.categorie = $('#f-categorie').value;
+}
+
+async function fichierVersImage(fichier) {
+  try { return await createImageBitmap(fichier, { imageOrientation: 'from-image' }); } catch { /* repli ci-dessous */ }
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(fichier);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      ok(c);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('Image illisible')); };
+    img.src = url;
+  });
+}
+
+async function compresser(source) {
+  const l = source.width, h = source.height;
+  const e = Math.min(1, 1280 / Math.max(l, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(l * e);
+  c.height = Math.round(h * e);
+  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82));
+  const t = 240;
+  const v = document.createElement('canvas');
+  v.width = v.height = t;
+  const cote = Math.min(l, h);
+  v.getContext('2d').drawImage(source, (l - cote) / 2, (h - cote) / 2, cote, cote, 0, 0, t, t);
+  return { blob, vignette: v.toDataURL('image/jpeg', 0.72) };
+}
+
+async function recevoirPhoto(source) {
+  const f = etat.form;
+  if (!f) return;
+  const jeton = ++f.jeton;
+  const { blob, vignette: vig } = await compresser(source);
+  if (etat.form !== f || f.jeton !== jeton) return;
+  f.photo = { blob };
+  f.vignette = vig;
+  majVignetteForm();
+  majPhotoEtape();
+  if (!PREF.get('ocr', true)) return;
+  f.ocrEtat = 'lecture';
+  f.suggestions = [];
+  majSuggestions();
+  try {
+    const s = await ocr.lireEtiquette(source);
+    if (etat.form !== f || f.jeton !== jeton) return;
+    f.suggestions = s;
+    f.ocrEtat = s.length ? 'ok' : 'rien';
+    PREF.set('ocrPret', OCR_VERSION);
+  } catch (e) {
+    console.warn('Lecture étiquette', e);
+    if (etat.form === f && f.jeton === jeton) f.ocrEtat = 'erreur';
+  }
+  if (etat.form === f && f.jeton === jeton) majSuggestions();
+}
+
+function erreurNom() {
+  const champ = $('#f-nom').closest('.champ');
+  champ.classList.remove('erreur');
+  void champ.offsetWidth;
+  champ.classList.add('erreur');
+  $('#f-nom').focus();
+  toast('Donne-lui un nom (ou une photo) avant le verdict.');
+}
+
+async function enregistrerForm(verdict) {
+  const f = etat.form;
+  if (!f || f.occupe) return;
+  lireChamps();
+  if (!f.nom && !f.vignette) { erreurNom(); return; }
+  if (!VERDICTS[verdict]) { toast('Choisis un verdict.'); return; }
+  f.occupe = true;
+  try {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const t = maintenant();
+    if (f.mode === 'creer') {
+      const p = {
+        id: uid(), nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie,
+        verdict, codes: f.code ? [f.code] : [], photoId: null, vignette: null,
+        creeLe: t, majLe: t, verdictLe: t, historique: [{ d: t, v: verdict }],
+      };
+      const photos = [];
+      if (f.photo) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
+      await persister(p, photos);
+      PREF.set('categorie', f.categorie);
+      if (etat.rafale) etat.rafaleCompte += 1;
+      terminerForm(f, p, 'Ajouté');
+    } else {
+      const p = etat.parId.get(f.id);
+      if (!p) { etat.form = null; aller('carnet'); return; }
+      Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie, majLe: t });
+      changerVerdict(p, verdict);
+      const photos = [];
+      if (f.photo) { p.photoId = p.photoId || p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
+      await persister(p, photos);
+      etat.form = null;
+      toast('Fiche enregistrée.');
+      ouvrirFiche(p.id);
+    }
+  } finally {
+    f.occupe = false;
+  }
+}
+
+function terminerForm(f, p, quoi) {
+  etat.form = null;
+  majRafale();
+  if (etat.rafale) {
+    toastVerdict(p, quoi);
+    if (f.code) { ignorer(f.code, 4000); aller('scan'); }
+    else ouvrirForm({ source: f.source });
+    return;
+  }
+  if (f.code) ignorer(f.code, 3000);
+  montrerVerdict(p.id);
+}
+
+async function lierAuProduit(id) {
+  const f = etat.form;
+  const p = etat.parId.get(id);
+  if (!f || !p) return;
+  if (!f.code) { etat.form = null; ouvrirFiche(id, 'carnet'); return; }
+  if (!(p.codes || []).includes(f.code)) p.codes = [...(p.codes || []), f.code];
+  const photos = [];
+  if (f.photo && !p.photoId) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
+  p.majLe = maintenant();
+  await persister(p, photos);
+  if (!etat.rafale) toast('Code associé à la fiche.');
+  terminerForm(f, p, 'Associé');
+}
+
+// ---------- Rendu : carnet ----------
+function texteRecherche(p) {
+  return norm([p.nom, p.producteur, p.note, p.millesime, CATEGORIES[p.categorie], (p.codes || []).join(' ')].join(' '));
+}
+
+function filtrerTexte() {
+  const q = norm(etat.recherche);
+  const mots = q ? q.split(' ') : [];
+  return mots.length ? etat.produits.filter(p => { const t = texteRecherche(p); return mots.every(m => t.includes(m)); }) : etat.produits;
+}
+
+function rendreCarnet() {
+  $('#recherche').value = etat.recherche;
+  majFiltres();
+  majListe();
+  majRappel();
+}
+
+function majFiltres() {
+  const base = filtrerTexte();
+  const n = { tout: base.length };
+  for (const v of ORDRE) n[v] = base.filter(p => p.verdict === v).length;
+  $('#filtres').innerHTML = [['tout', 'Tout'], ...ORDRE.map(v => [v, VERDICTS[v].liste])]
+    .map(([k, l]) => `<button class="filtre f-${k}${etat.filtre === k ? ' actif' : ''}" data-action="filtre" data-f="${k}">${l}<span class="n">${n[k]}</span></button>`).join('');
+}
+
+function majListe() {
+  const el = $('#liste');
+  if (!etat.produits.length) {
+    el.innerHTML = `<li class="vide"><h3>Ton carnet est vide</h3>Scanne une bouteille, ou active la Rafale pour entrer ton cellier d'un coup.</li>`;
+    return;
+  }
+  const liste = filtrerTexte()
+    .filter(p => etat.filtre === 'tout' || p.verdict === etat.filtre)
+    .sort((a, b) => (b.majLe || '').localeCompare(a.majLe || ''));
+  if (!liste.length) {
+    el.innerHTML = `<li class="vide">${etat.recherche ? `Rien trouvé pour « ${esc(etat.recherche)} ».` : 'Rien dans cette liste pour le moment.'}</li>`;
+    return;
+  }
+  el.innerHTML = liste.map(p => {
+    const sous = [p.producteur, p.millesime, p.note].filter(Boolean).map(esc).join(' · ') || (p.codes && p.codes.length ? '' : 'Sans code-barres');
+    return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
+      <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous}</span></span>
+      <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span></button></li>`;
+  }).join('');
+}
+
+function majRappel() {
+  const el = $('#rappel-sauvegarde');
+  const n = etat.produits.length;
+  const d = PREF.get('dernierExport', null);
+  const jours = d ? Math.floor((Date.now() - Date.parse(d)) / 864e5) : null;
+  if (n >= 5 && (jours === null || jours >= 14)) {
+    el.innerHTML = `<div class="rappel"><p>${jours === null ? 'Aucune sauvegarde encore.' : `Dernière sauvegarde : il y a ${jours} jours.`} Un carnet perdu, c'est pire que pas de carnet.</p><button class="btn-texte" data-action="exporter">Sauvegarder</button></div>`;
+  } else el.innerHTML = '';
+}
+
+// ---------- Rendu : fiche ----------
+function ouvrirFiche(id, retour) {
+  etat.courant = id;
+  if (retour) etat.retourFiche = retour;
+  else if (etat.ecran === 'verdict') etat.retourFiche = 'verdict';
+  else if (etat.ecran === 'carnet') etat.retourFiche = 'carnet';
+  aller('fiche');
+}
+
+function rendreFiche() {
+  const p = etat.parId.get(etat.courant);
+  const el = $('#fiche-contenu');
+  $('#fiche-retour-texte').textContent = etat.retourFiche === 'verdict' ? 'Verdict' : 'Carnet';
+  if (!p) { el.innerHTML = ''; return; }
+  const sous = [p.producteur, p.millesime, CATEGORIES[p.categorie]].filter(Boolean).map(esc).join(' · ');
+  const hist = [...(p.historique || [])].reverse().map(h => `<li>${VERDICTS[h.v] ? VERDICTS[h.v].mot : esc(h.v)} · ${dateCourte(h.d)}</li>`).join('');
+  el.innerHTML = `
+    <div class="fiche-photo">${p.photoId ? '<img id="fiche-img" alt="Photo de l\'étiquette">' : `<label for="input-photo-fiche" class="ajouter">${ico('camera')}Ajouter une photo</label>`}</div>
+    ${p.photoId ? '<div class="photo-actions-fiche"><label for="input-photo-fiche" class="btn-texte">Changer la photo</label></div>' : ''}
+    <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
+    <p class="fiche-sous">${sous || '&nbsp;'}</p>
+    <div class="verdicts selecteur">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
+    ${p.note ? `<p class="fiche-note">${esc(p.note)}</p>` : ''}
+    <div class="section"><h3>Codes-barres</h3>
+      <div class="codes">${(p.codes || []).map(c => `<button class="code" data-action="fiche-retirer-code" data-code="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="petit">Aucun code : ajouté de mémoire.</span>'}</div>
+      <button class="btn btn-contour btn-large" style="margin-top:10px" data-action="fiche-ajouter-code">${ico('code')}Ajouter un code-barres</button>
+      <p class="petit" style="margin:6px 0 0">Un même vin peut changer de code d'un millésime à l'autre. Touche un code pour le retirer.</p>
+    </div>
+    <div class="section"><h3>Historique</h3><ul class="historique">${hist}</ul><p class="petit">Ajouté le ${dateCourte(p.creeLe)}</p></div>
+    <div class="section"><button class="btn btn-contour btn-large btn-danger" data-action="fiche-supprimer">${ico('poubelle')}Supprimer du carnet</button></div>`;
+  if (etat.urlPhoto) { URL.revokeObjectURL(etat.urlPhoto); etat.urlPhoto = null; }
+  if (p.photoId) {
+    bd.lirePhoto(p.photoId).then(ph => {
+      const img = $('#fiche-img');
+      if (!ph || !img || etat.courant !== p.id) return;
+      etat.urlPhoto = URL.createObjectURL(new Blob([ph.donnees], { type: ph.type || 'image/jpeg' }));
+      img.src = etat.urlPhoto;
+    }).catch(() => {});
+  }
+}
+
+// ---------- Rendu : réglages ----------
+function rendreReglages() {
+  const n = etat.produits.length;
+  const nPhotos = etat.produits.filter(p => p.photoId).length;
+  const d = PREF.get('dernierExport', null);
+  const ocrActif = PREF.get('ocr', true);
+  const ocrPret = PREF.get('ocrPret', '') === OCR_VERSION;
+  $('#reglages-contenu').innerHTML = `
+    <div class="bloc">
+      <h2>Sauvegarde</h2>
+      <p>Ton carnet vit seulement dans ce téléphone. Exporte-le de temps en temps : sur iPhone, choisis « Enregistrer dans Fichiers », puis iCloud Drive.</p>
+      <div class="ligne-reglage"><span>Dernière sauvegarde</span><span>${d ? dateCourte(d) : 'jamais'}</span></div>
+      <button class="btn btn-plein" data-action="exporter">${ico('partager')}Exporter mon carnet</button>
+      <button class="btn btn-contour" data-action="exporter-csv">Exporter en tableau (CSV, sans photos)</button>
+      <button class="btn btn-contour" data-action="importer">${ico('importer')}Importer une sauvegarde</button>
+    </div>
+    <div class="bloc">
+      <h2>Stockage</h2>
+      <div class="ligne-reglage"><span>Produits</span><span>${n}</span></div>
+      <div class="ligne-reglage"><span>Photos</span><span>${nPhotos}</span></div>
+      <div class="ligne-reglage"><span>Espace utilisé</span><span id="r-espace">…</span></div>
+      <div class="ligne-reglage"><span>Stockage protégé</span><span id="r-persist">…</span></div>
+      <div class="ligne-reglage"><span>Installée sur l'écran d'accueil</span><span>${estInstallee() ? 'oui' : 'non'}</span></div>
+    </div>
+    <div class="bloc">
+      <h2>Appareil photo</h2>
+      <p>Tiens la bouteille à une vingtaine de centimètres : de trop près, l'iPhone ne fait pas le foyer. Si le code passe mal, essaie une autre caméra.</p>
+      <select id="r-camera"><option value="">Automatique (arrière)</option></select>
+    </div>
+    <div class="bloc">
+      <h2>Lecture de l'étiquette</h2>
+      <label class="bascule"><span>Proposer des mots lus sur la photo</span><input type="checkbox" id="r-ocr"${ocrActif ? ' checked' : ''}></label>
+      <p>${ocrPret ? 'Prête, même hors ligne. La lecture se fait sur le téléphone.' : 'Pas encore téléchargée (environ 5 Mo). Elle se télécharge seule à la prochaine ouverture avec Internet.'}</p>
+      ${ocrPret || !ocrActif ? '' : '<button class="btn btn-contour" data-action="ocr-telecharger">Télécharger maintenant</button>'}
+    </div>
+    <div class="bloc">
+      <h2>À propos</h2>
+      <p>Déjà bu ${VERSION}. Aucun compte, aucun serveur : tes verdicts, tes notes et tes photos restent dans ce téléphone. Pour les 18 ans et plus.</p>
+      <button class="btn btn-contour" data-action="maj-verifier">Chercher une mise à jour</button>
+    </div>`;
+  (async () => {
+    try {
+      const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+      $('#r-espace').textContent = est && est.usage != null ? `${(est.usage / 1048576).toFixed(1)} Mo` : 'inconnu';
+    } catch { $('#r-espace').textContent = 'inconnu'; }
+    try {
+      const pers = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null;
+      $('#r-persist').textContent = pers === null ? 'inconnu' : pers ? 'oui' : 'non';
+    } catch { $('#r-persist').textContent = 'inconnu'; }
+    try {
+      const cams = await scan.listerCameras();
+      const choisie = PREF.get('camera', '');
+      const sel = $('#r-camera');
+      if (!sel) return;
+      sel.innerHTML = '<option value="">Automatique (arrière)</option>' + cams.map(c => `<option value="${esc(c.id)}"${c.id === choisie ? ' selected' : ''}>${esc(c.nom)}</option>`).join('');
+    } catch { /* rien */ }
+  })();
+}
+
+const RENDUS = { verdict: rendreVerdict, carnet: rendreCarnet, fiche: rendreFiche, reglages: rendreReglages, scan: () => { majRafale(); majAttache(); } };
+
+// ---------- Sauvegarde : export et import ----------
+function blobVersDataUrl(blob) {
+  return new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(r.error); r.readAsDataURL(blob); });
+}
+
+function dateFichier() {
+  const d = new Date();
+  const z = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+}
+
+function telecharger(fichier) {
+  const url = URL.createObjectURL(fichier);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fichier.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
+}
+
+async function livrer(fichier, quoi) {
+  if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    try { await navigator.share({ files: [fichier] }); return true; }
+    catch (e) {
+      if (e.name === 'AbortError') return false;
+      if (e.name === 'NotAllowedError') {
+        // Le délai de préparation a fait expirer le geste : on redemande un tap.
+        return new Promise(ok => feuille(`<h2>${esc(quoi)} prête</h2><p>${esc(fichier.name)}</p>
+          <button class="btn btn-plein" data-feuille="oui">${ico('partager')}Enregistrer ou partager</button>
+          <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+          oui: async () => { try { await navigator.share({ files: [fichier] }); ok(true); } catch { ok(false); } },
+          non: () => ok(false),
+        }));
+      }
+    }
+  }
+  telecharger(fichier);
+  return true;
+}
+
+async function exporter() {
+  const photos = await bd.toutesLesPhotos();
+  const enc = {};
+  for (const ph of photos) enc[ph.id] = { type: ph.type, data: await blobVersDataUrl(new Blob([ph.donnees], { type: ph.type || 'image/jpeg' })) };
+  const contenu = { app: 'deja-bu', format: 1, version: VERSION, exporteLe: maintenant(), produits: etat.produits, photos: enc };
+  const fichier = new File([JSON.stringify(contenu)], `deja-bu-${dateFichier()}.json`, { type: 'application/json' });
+  if (await livrer(fichier, 'Sauvegarde')) {
+    PREF.set('dernierExport', maintenant());
+    toast('Sauvegarde faite.');
+    if (etat.ecran === 'reglages') rendreReglages();
+    if (etat.ecran === 'carnet') majRappel();
+  }
+}
+
+async function exporterCsv() {
+  const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'note', 'codes', 'ajoute_le', 'modifie_le']];
+  for (const p of etat.produits) {
+    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+  }
+  const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
+  await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
+}
+
+async function importer(fichier) {
+  let data;
+  try { data = JSON.parse(await fichier.text()); } catch { toast('Ce fichier ne se lit pas.'); return; }
+  if (!data || data.app !== 'deja-bu' || !Array.isArray(data.produits)) { toast("Ce n'est pas une sauvegarde de Déjà bu."); return; }
+  let ajoutes = 0, majs = 0;
+  const aEcrire = [], photos = [];
+  for (const p of data.produits) {
+    if (!p || !p.id || !VERDICTS[p.verdict]) continue;
+    const ex = etat.parId.get(p.id);
+    if (ex && (ex.majLe || '') >= (p.majLe || '')) continue;
+    if (ex) majs += 1; else ajoutes += 1;
+    aEcrire.push(p);
+    const ph = p.photoId && data.photos && data.photos[p.photoId];
+    if (ph && ph.data) {
+      const donnees = await (await fetch(ph.data)).arrayBuffer();
+      photos.push({ id: p.photoId, type: ph.type || 'image/jpeg', donnees });
+    }
+  }
+  if (!aEcrire.length) { toast('Rien de nouveau dans ce fichier.'); return; }
+  if (!confirm(`Importer ${ajoutes} nouveau${ajoutes > 1 ? 'x' : ''} produit${ajoutes > 1 ? 's' : ''} et en mettre à jour ${majs}?`)) return;
+  await bd.enregistrer(aEcrire, photos);
+  etat.produits = await bd.toutLesProduits();
+  indexer();
+  toast(`Import terminé : ${ajoutes} ajouté${ajoutes > 1 ? 's' : ''}, ${majs} mis à jour.`, 3500);
+  if (RENDUS[etat.ecran]) RENDUS[etat.ecran]();
+}
+
+// ---------- Feuille et toast ----------
+function feuille(html, actions) {
+  const f = $('#feuille');
+  $('#feuille-boite').innerHTML = html;
+  f.hidden = false;
+  const fermer = () => { f.hidden = true; $('#feuille-boite').innerHTML = ''; f.onclick = null; };
+  f.onclick = e => {
+    const b = e.target.closest('[data-feuille]');
+    if (!b && e.target !== f) return;
+    const nom = b ? b.dataset.feuille : 'non';
+    fermer();
+    if (actions[nom]) actions[nom]();
+  };
+}
+
+let minuterieToast = null;
+function toast(html, ms = 2400) {
+  const t = $('#toast');
+  t.innerHTML = html;
+  t.classList.add('visible');
+  clearTimeout(minuterieToast);
+  minuterieToast = setTimeout(() => t.classList.remove('visible'), ms);
+}
+
+function toastVerdict(p, prefixe) {
+  toast(`<span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span><span>${esc(prefixe)} : ${esc(nomDe(p))}</span>`, 2600);
+}
+
+// ---------- Actions ----------
+const ACTIONS = {
+  'aller-scan': () => { if (etat.dernierCode) ignorer(etat.dernierCode, 2500); aller('scan'); },
+  'aller-carnet': () => aller('carnet'),
+  'aller-reglages': () => aller('reglages'),
+  'fermer-banniere': () => { $('#banniere-installer').hidden = true; sessionStorage.setItem('banniere', '1'); },
+  'cam-reessayer': async () => { afficherErreurCamera(null); scan.arreterCamera(); etat.cameraOk = null; await majCamera(); },
+  'torche': async () => { const on = await scan.basculerTorche(); $('#btn-torche').classList.toggle('actif', on); },
+  'rafale': () => {
+    etat.rafale = !etat.rafale;
+    if (etat.rafale) { etat.rafaleCompte = 0; toast('Rafale : on enchaîne les ajouts. Touche Rafale pour arrêter.', 3000); }
+    else toast(`Rafale terminée : ${etat.rafaleCompte} ajouté${etat.rafaleCompte > 1 ? 's' : ''}.`);
+    majRafale();
+  },
+  'memoire': () => ouvrirForm({ source: etat.ecran === 'carnet' ? 'carnet' : 'memoire' }),
+  'taper-code': () => {
+    const s = prompt('Tape les chiffres sous le code-barres :');
+    if (s === null) return;
+    const code = scan.normaliserCode(s);
+    if (code.length < 8 || code.length > 14) { toast('Il faut de 8 à 14 chiffres.'); return; }
+    if (etat.ecran !== 'scan') aller('scan');
+    surCode(code, { force: true });
+  },
+  'annuler-attache': () => { const id = etat.attacheA; etat.attacheA = null; majAttache(); if (id) ouvrirFiche(id); },
+
+  'verdict-changer': () => { etat.verdictChanger = !etat.verdictChanger; rendreVerdict(); },
+  'verdict-choisir': async el => {
+    const p = etat.parId.get(etat.courant);
+    if (!p) return;
+    if (changerVerdict(p, el.dataset.verdict)) await persister(p);
+    etat.verdictChanger = false;
+    rendreVerdict();
+  },
+  'ouvrir-fiche': el => ouvrirFiche(el.dataset.id),
+
+  'form-annuler': () => {
+    const f = etat.form;
+    etat.form = null;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (!f) { aller('scan'); return; }
+    if (f.mode === 'modifier') { ouvrirFiche(f.id); return; }
+    if (f.source === 'carnet') { aller('carnet'); return; }
+    if (f.code) ignorer(f.code, 3000);
+    aller('scan');
+  },
+  'form-declencher': () => {
+    const image = scan.capturerImage();
+    if (!image) { toast("L'image n'est pas prête : réessaie."); return; }
+    setEtape('saisie');
+    $('#f-nom').focus();
+    recevoirPhoto(image);
+  },
+  'form-sans-photo': () => { setEtape('saisie'); $('#f-nom').focus(); },
+  'form-reprendre-photo': () => {
+    if (etat.cameraOk === false) { $('#input-photo-capture').click(); return; }
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    setEtape('photo');
+  },
+  'form-verdict': async el => {
+    const f = etat.form;
+    if (!f) return;
+    if (f.mode === 'modifier') { f.verdict = el.dataset.verdict; majBoutonsForm(); return; }
+    await enregistrerForm(el.dataset.verdict);
+  },
+  'form-enregistrer': async () => { if (etat.form) await enregistrerForm(etat.form.verdict); },
+  'form-lien': async el => lierAuProduit(el.dataset.id),
+  'puce': el => {
+    const f = etat.form;
+    if (!f) return;
+    const mot = f.suggestions[Number(el.dataset.i)];
+    if (!mot) return;
+    const champ = f.cible === 'producteur' ? $('#f-producteur') : $('#f-nom');
+    champ.value = champ.value.trim() ? `${champ.value.trim()} ${mot}` : mot;
+    champ.dispatchEvent(new Event('input', { bubbles: true }));
+    el.classList.add('utilisee');
+  },
+
+  'filtre': el => { etat.filtre = el.dataset.f; majFiltres(); majListe(); },
+
+  'fiche-retour': () => { if (etat.retourFiche === 'verdict' && etat.parId.has(etat.courant)) montrerVerdict(etat.courant); else aller('carnet'); },
+  'fiche-modifier': () => { const p = etat.parId.get(etat.courant); if (p) ouvrirForm({ source: 'fiche', produit: p }); },
+  'fiche-verdict': async el => {
+    const p = etat.parId.get(etat.courant);
+    if (p && changerVerdict(p, el.dataset.verdict)) { await persister(p); rendreFiche(); }
+  },
+  'fiche-ajouter-code': () => { etat.attacheA = etat.courant; aller('scan'); },
+  'fiche-retirer-code': async el => {
+    const p = etat.parId.get(etat.courant);
+    const c = el.dataset.code;
+    if (!p || !confirm(`Retirer le code ${c} de cette fiche?`)) return;
+    p.codes = (p.codes || []).filter(x => x !== c);
+    p.majLe = maintenant();
+    await persister(p);
+    rendreFiche();
+  },
+  'fiche-supprimer': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p || !confirm(`Supprimer « ${nomDe(p)} » de ton carnet? C'est définitif.`)) return;
+    await bd.supprimer(p);
+    etat.produits = etat.produits.filter(x => x.id !== p.id);
+    indexer();
+    toast('Supprimé du carnet.');
+    aller('carnet');
+  },
+
+  'exporter': () => exporter(),
+  'exporter-csv': () => exporterCsv(),
+  'importer': () => $('#input-import').click(),
+  'ocr-telecharger': async () => {
+    toast('Téléchargement de la lecture d\'étiquette…', 8000);
+    try { await ocr.prechauffer(); PREF.set('ocrPret', OCR_VERSION); toast('Lecture d\'étiquette prête.'); }
+    catch (e) { toast('Téléchargement impossible pour le moment.'); }
+    if (etat.ecran === 'reglages') rendreReglages();
+  },
+  'maj-verifier': async () => {
+    try { if (etat.reg) await etat.reg.update(); toast(etat.majEnAttente ? 'Nouvelle version : rechargement…' : 'Tu as la dernière version.'); }
+    catch { toast('Pas de réseau pour vérifier.'); }
+  },
+};
+
+// ---------- Événements ----------
+function brancher() {
+  document.addEventListener('click', async e => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = ACTIONS[el.dataset.action];
+    if (!action) return;
+    e.preventDefault();
+    try { await action(el, e); }
+    catch (err) { console.error(err); toast(`Oups : ${esc(err.message || err)}`, 4000); }
+  });
+
+  // Les puces ne doivent pas fermer le clavier.
+  $('#form-ocr').addEventListener('mousedown', e => e.preventDefault());
+
+  $('#f-nom').addEventListener('input', e => {
+    if (!etat.form) return;
+    etat.form.nom = e.target.value;
+    e.target.closest('.champ').classList.remove('erreur');
+    majLiens();
+  });
+  for (const k of ['producteur', 'millesime', 'note', 'categorie']) {
+    $('#f-' + k).addEventListener('input', e => { if (etat.form) etat.form[k] = e.target.value; });
+  }
+  $('#f-nom').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'nom'; });
+  $('#f-producteur').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'producteur'; });
+  for (const id of ['#f-nom', '#f-producteur', '#f-millesime', '#f-note']) {
+    $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  }
+
+  $('#recherche').addEventListener('input', e => { etat.recherche = e.target.value; majFiltres(); majListe(); });
+  $('#recherche').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+
+  const surFichier = (sel, fn) => $(sel).addEventListener('change', async e => {
+    const fichier = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!fichier) return;
+    try { await fn(fichier); } catch (err) { console.error(err); toast(`Oups : ${esc(err.message || err)}`, 4000); }
+  });
+  surFichier('#input-photo-code', async fichier => {
+    toast('Lecture du code…');
+    const code = await scan.lireCodeSurImage(fichier);
+    if (code) surCode(code, { force: true });
+    else toast('Aucun code trouvé sur la photo. Rapproche-toi, ou tape le code.', 3500);
+  });
+  const photoForm = async fichier => {
+    if (!etat.form) return;
+    const image = await fichierVersImage(fichier);
+    setEtape('saisie');
+    await recevoirPhoto(image);
+  };
+  surFichier('#input-photo-capture', photoForm);
+  surFichier('#input-photo-album', photoForm);
+  surFichier('#input-photo-fiche', async fichier => {
+    const p = etat.parId.get(etat.courant);
+    if (!p) return;
+    const { blob, vignette: vig } = await compresser(await fichierVersImage(fichier));
+    p.photoId = p.photoId || p.id;
+    p.vignette = vig;
+    p.majLe = maintenant();
+    await persister(p, [await photoPourBd(p.photoId, blob)]);
+    rendreFiche();
+  });
+  surFichier('#input-import', importer);
+
+  $('#reglages-contenu').addEventListener('change', async e => {
+    if (e.target.id === 'r-camera') {
+      PREF.set('camera', e.target.value);
+      scan.arreterCamera();
+      toast('Caméra choisie : elle servira au prochain scan.');
+    } else if (e.target.id === 'r-ocr') {
+      PREF.set('ocr', e.target.checked);
+      rendreReglages();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { scan.arreterCamera(); return; }
+    majCamera();
+    if (etat.reg) etat.reg.update().catch(() => {});
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) majCamera(); });
+}
+
+// ---------- Mises à jour de l'appli et hors-ligne ----------
+function rechargerSiCalme() {
+  if (etat.majEnAttente && !etat.form && (etat.ecran === 'scan' || etat.ecran === 'carnet')) location.reload();
+}
+
+function enregistrerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const avaitUnControleur = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').then(reg => { etat.reg = reg; }).catch(e => console.warn('Service worker', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!avaitUnControleur) return;
+    etat.majEnAttente = true;
+    rechargerSiCalme();
+  });
+}
+
+async function protegerStockage() {
+  try {
+    if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+  } catch { /* pas offert */ }
+}
+
+async function prechaufferOcr() {
+  if (!PREF.get('ocr', true) || PREF.get('ocrPret', '') === OCR_VERSION || !navigator.onLine) return;
+  if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+  try { await ocr.prechauffer(); PREF.set('ocrPret', OCR_VERSION); } catch (e) { console.warn('Préchauffage OCR', e); }
+}
+
+// ---------- Démarrage ----------
+async function demarrer() {
+  document.querySelectorAll('[data-icone]').forEach(el => el.insertAdjacentHTML('afterbegin', ico(el.dataset.icone)));
+  scan.initialiser($('#video'), surCode);
+  brancher();
+  try { etat.produits = await bd.toutLesProduits(); }
+  catch (e) { console.error(e); toast(`Le carnet ne s'ouvre pas : ${esc(e.message || e)}`, 6000); }
+  indexer();
+  if (!estInstallee() && estIOS() && !sessionStorage.getItem('banniere')) $('#banniere-installer').hidden = false;
+  aller('scan');
+  enregistrerServiceWorker();
+  protegerStockage();
+  setTimeout(prechaufferOcr, 6000);
+  window.dejaBu = { etat, VERSION };
+}
+
+demarrer();
