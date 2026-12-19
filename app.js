@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -79,6 +79,7 @@ const etat = {
   urlPhoto: null,
   iaEnCours: null,
   iaAccordsEnCours: null,
+  iaErreur: null,
   editionImpressions: null,
 };
 
@@ -623,6 +624,7 @@ function majRappel() {
 // ---------- Rendu : fiche ----------
 function ouvrirFiche(id, retour) {
   etat.courant = id;
+  etat.iaErreur = null;
   etat.editionImpressions = null;
   if (retour) etat.retourFiche = retour;
   else if (etat.ecran === 'verdict') etat.retourFiche = 'verdict';
@@ -680,6 +682,11 @@ function blocImpressions(p, brouillon) {
   return `<div class="section"><h3>Mes impressions</h3><button class="btn btn-contour btn-large" data-action="impressions-editer">${ico('memoire')}Écrire mes impressions</button></div>`;
 }
 
+function erreurIa(p, quoi) {
+  const e = etat.iaErreur;
+  return e && e.id === p.id && e.quoi === quoi ? `<p class="erreur-ia">${esc(e.message)}</p>` : '';
+}
+
 function blocAccords(p) {
   if (etat.iaAccordsEnCours === p.id) {
     return `<div class="section"><h3>Accords (IA)</h3><p class="fiche-description attente">${ico('etincelle')}Claude cherche quoi manger avec ça…</p></div>`;
@@ -692,7 +699,7 @@ function blocAccords(p) {
     return `<div class="section"><h3>Accords (IA)</h3><ul class="accords">${items}</ul>
       <div class="rangee-petite"><button class="btn-texte" data-action="ia-accords">${ico('etincelle')}Refaire</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-accords-effacer">Effacer</button></div></div>`;
   }
-  return `<div class="section"><h3>Accords (IA)</h3>
+  return `<div class="section"><h3>Accords (IA)</h3>${erreurIa(p, 'accords')}
     <button class="btn btn-contour btn-large" data-action="ia-accords">${ico('etincelle')}Proposer des accords (IA)</button></div>`;
 }
 
@@ -706,7 +713,7 @@ function blocDescription(p) {
       <div class="rangee-petite"><button class="btn-texte" data-action="ia-decrire">${ico('etincelle')}Refaire</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-effacer">Effacer</button></div></div>`;
   }
   const cle = PREF.get('cleIA', '');
-  return `<div class="section"><h3>Description (IA)</h3>
+  return `<div class="section"><h3>Description (IA)</h3>${erreurIa(p, 'description')}
     <button class="btn btn-contour btn-large" data-action="ia-decrire">${ico('etincelle')}Proposer une description (IA)</button>
     <p class="petit" style="margin:6px 0 0">${cle ? "Envoie à Claude le nom, le millésime et la photo de l'étiquette. Rien d'autre de ton carnet." : 'À brancher une seule fois : ta clé Claude dans Réglages.'}</p></div>`;
 }
@@ -1021,6 +1028,7 @@ const ACTIONS = {
       return;
     }
     etat.iaEnCours = p.id;
+    etat.iaErreur = null;
     rendreFiche();
     try {
       const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
@@ -1030,6 +1038,7 @@ const ACTIONS = {
       p.majLe = maintenant();
       await persister(p);
     } catch (e) {
+      etat.iaErreur = { id: p.id, quoi: 'description', message: e.message || String(e) };
       toast(esc(e.message || e), 5000);
     } finally {
       etat.iaEnCours = null;
@@ -1072,13 +1081,17 @@ const ACTIONS = {
       return;
     }
     etat.iaAccordsEnCours = p.id;
+    etat.iaErreur = null;
     rendreFiche();
     try {
       const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
-      p.accords = await ia.accords({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
+      const accords = await ia.accords({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
+      if (!accords) throw new Error('Claude a répondu, mais sans accords lisibles : réessaie.');
+      p.accords = accords;
       p.majLe = maintenant();
       await persister(p);
     } catch (e) {
+      etat.iaErreur = { id: p.id, quoi: 'accords', message: e.message || String(e) };
       toast(esc(e.message || e), 5000);
     } finally {
       etat.iaAccordsEnCours = null;

@@ -55,11 +55,16 @@ function messageErreur(statut, corps) {
   return `Erreur ${statut}${m ? ` : ${m}` : ''}`;
 }
 
-async function appeler(cle, corps) {
-  if (!navigator.onLine) throw new Error('Il faut Internet pour ça.');
-  let rep;
+// Les modèles 5.5 réfléchissent par défaut, et cette réflexion compte dans max_tokens.
+// Pour un petit texte, on coupe la réflexion préalable : réponse plus rapide, moins chère, jamais vide.
+const SANS_REFLEXION = {
+  'claude-sonnet-5-5': { type: 'between_tools' },
+  'claude-haiku-5-5': { type: 'disabled' },
+};
+
+async function envoyer(cle, corps) {
   try {
-    rep = await fetch(URL_API, {
+    return await fetch(URL_API, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -73,11 +78,28 @@ async function appeler(cle, corps) {
   } catch {
     throw new Error('Pas de réponse : vérifie ta connexion Internet.');
   }
+}
+
+async function appeler(cle, corps) {
+  if (!navigator.onLine) throw new Error('Il faut Internet pour ça.');
+  const reflexion = SANS_REFLEXION[corps.model];
+  let demande = reflexion ? { ...corps, thinking: reflexion } : corps;
+  let rep = await envoyer(cle, demande);
   let donnees = null;
   try { donnees = await rep.json(); } catch { /* corps vide */ }
+  // Si le modèle refuse ce réglage de réflexion, on réessaie une fois sans lui.
+  if (!rep.ok && rep.status === 400 && demande.thinking && /thinking/i.test((donnees && donnees.error && donnees.error.message) || '')) {
+    demande = { ...corps, max_tokens: Math.max(corps.max_tokens, 3000) };
+    rep = await envoyer(cle, demande);
+    donnees = null;
+    try { donnees = await rep.json(); } catch { /* corps vide */ }
+  }
   if (!rep.ok) throw new Error(messageErreur(rep.status, donnees));
   const texte = ((donnees && donnees.content) || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
-  if (!texte) throw new Error('Réponse vide : réessaie.');
+  if (!texte) {
+    const raison = donnees && donnees.stop_reason;
+    throw new Error(raison === 'max_tokens' ? 'Claude a manqué de place pour répondre : réessaie.' : `Réponse vide${raison ? ` (${raison})` : ''} : réessaie.`);
+  }
   return texte;
 }
 
@@ -96,7 +118,7 @@ export async function decrire({ cle, modele, produit, photo }) {
   contenu.push({ type: 'text', text: lignes.join('\n') });
   const texte = await appeler(cle, {
     model: modele || MODELE_DEFAUT,
-    max_tokens: 500,
+    max_tokens: 1500,
     system: SYSTEME,
     messages: [{ role: 'user', content: contenu }],
   });
@@ -132,7 +154,7 @@ export async function accords({ cle, modele, produit, photo }) {
   contenu.push({ type: 'text', text: lignes.join('\n') });
   const texte = await appeler(cle, {
     model: modele || MODELE_DEFAUT,
-    max_tokens: 400,
+    max_tokens: 1500,
     system: SYSTEME_ACCORDS,
     messages: [{ role: 'user', content: contenu }],
   });
@@ -143,7 +165,7 @@ export async function accords({ cle, modele, produit, photo }) {
 export async function tester(cle, modele) {
   await appeler(cle, {
     model: modele || MODELE_DEFAUT,
-    max_tokens: 5,
+    max_tokens: 200,
     messages: [{ role: 'user', content: 'Réponds seulement : OK' }],
   });
   return true;

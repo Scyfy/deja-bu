@@ -326,3 +326,4 @@ label.declencheur { display: block; }
 .accords li:last-child { border-bottom: 0; }
 .accords b { font-family: var(--serif); font-size: 17px; }
 .accords span { font-size: 15px; color: var(--texte-doux); }
+.erreur-ia { margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; background: #3b1412; border: 1px solid #7a2a24; color: #f2b8b2; font-size: 15px; }
