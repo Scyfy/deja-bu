@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {

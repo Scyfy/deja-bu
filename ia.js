@@ -105,7 +105,7 @@ export async function decrire({ cle, modele, produit, photo }) {
 
 const SYSTEME_ACCORDS = `Tu aides un amateur de vin québécois à choisir quoi manger avec une bouteille de son carnet.
 À partir du nom, du producteur, du millésime, de la photo de l'étiquette (s'il y en a une) et de la description du produit (s'il y en a une), propose exactement cinq accords mets-vins.
-Varie : deux plats du quotidien au Québec, un plat pour recevoir, un fromage (québécois si possible) et une option végétarienne.
+Dans cet ordre : un plat du quotidien au Québec, trois plats pour recevoir (des plats qui font de l'effet à table, variés entre eux), puis un fromage, québécois si possible.
 Format strict : cinq lignes, une par accord, sous la forme « Plat : raison courte » (la raison en moins de douze mots). Rien avant, rien après, pas de puces, pas de numéros, pas de markdown.
 Écris en français du Québec. N'utilise jamais le tiret long ni le demi-tiret.`;
 
