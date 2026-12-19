@@ -128,6 +128,7 @@ export async function decrire({ cle, modele, produit, photo }) {
 const SYSTEME_ACCORDS = `Tu aides un amateur de vin québécois à choisir quoi manger avec une bouteille de son carnet.
 À partir du nom, du producteur, du millésime, de la photo de l'étiquette (s'il y en a une) et de la description du produit (s'il y en a une), propose exactement cinq accords mets-vins.
 Dans cet ordre : un plat du quotidien au Québec, trois plats pour recevoir (des plats qui font de l'effet à table, variés entre eux), puis un fromage, québécois si possible.
+Pour le plat du quotidien, choisis celui qui va le mieux avec CE vin précis, parmi une grande variété : tourtière, ragoût de boulettes, pâté au saumon, sauce à spaghetti maison, hot chicken, fèves au lard, soupe aux pois, bouilli, cipaille, croque-monsieur, poulet rôti du dimanche, pizza maison, pâté chinois, et bien d'autres. Ne prends pas le pâté chinois par défaut : propose-le seulement s'il est vraiment le meilleur choix pour ce vin. Un blanc, un rosé ou des bulles appellent d'autres plats qu'un rouge corsé.
 Format strict : cinq lignes, une par accord, sous la forme « Plat : raison courte » (la raison en moins de douze mots). Rien avant, rien après, pas de puces, pas de numéros, pas de markdown.
 Écris en français du Québec. N'utilise jamais le tiret long ni le demi-tiret.`;
 
