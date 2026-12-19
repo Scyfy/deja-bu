@@ -11,7 +11,7 @@ export const MODELE_DEFAUT = 'claude-sonnet-5-5';
 
 const SYSTEME = `Tu aides un amateur de vin québécois à tenir son carnet de dégustation personnel.
 À partir du nom, du producteur, du millésime et de la photo de l'étiquette (s'il y en a une), rédige une courte description probable du produit, en français du Québec, sur un ton naturel et chaleureux.
-Format : deux ou trois phrases sur ce que c'est (région, appellation, cépage ou style, si tu le sais) et le profil probable en bouche, puis une dernière ligne qui commence par « Accords : » avec trois ou quatre plats simples de tous les jours.
+Format : trois ou quatre phrases sur ce que c'est (région, appellation, cépage ou style, si tu le sais) et le profil probable au nez et en bouche. Ne parle pas des accords mets-vins : ils ont leur propre section.
 Écris « probablement » quand tu n'es pas certain. Si tu ne reconnais pas le produit, décris ce que l'étiquette ou l'appellation laisse attendre, et dis-le franchement.
 N'invente jamais de prix, de note, de médaille, de degré d'alcool ni de chiffre précis.
 Pas de titre, pas de liste, pas de markdown. N'utilise jamais le tiret long ni le demi-tiret : des virgules, des deux-points ou des phrases séparées à la place.`;
@@ -101,6 +101,42 @@ export async function decrire({ cle, modele, produit, photo }) {
     messages: [{ role: 'user', content: contenu }],
   });
   return sansTirets(texte);
+}
+
+const SYSTEME_ACCORDS = `Tu aides un amateur de vin québécois à choisir quoi manger avec une bouteille de son carnet.
+À partir du nom, du producteur, du millésime, de la photo de l'étiquette (s'il y en a une) et de la description du produit (s'il y en a une), propose exactement cinq accords mets-vins.
+Varie : deux plats du quotidien au Québec, un plat pour recevoir, un fromage (québécois si possible) et une option végétarienne.
+Format strict : cinq lignes, une par accord, sous la forme « Plat : raison courte » (la raison en moins de douze mots). Rien avant, rien après, pas de puces, pas de numéros, pas de markdown.
+Écris en français du Québec. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+function lignesAccords(texte) {
+  return texte.split(/\n+/)
+    .map(l => l.replace(/^\s*([-*•·]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim())
+    .filter(l => l.length > 2)
+    .slice(0, 6)
+    .join('\n');
+}
+
+/** Propose cinq accords mets-vins pour le produit. */
+export async function accords({ cle, modele, produit, photo }) {
+  const contenu = [];
+  const image = await photoPourIa(photo);
+  if (image) contenu.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } });
+  const lignes = [
+    `Nom : ${produit.nom || '(inconnu, lis-le sur l\'étiquette)'}`,
+    produit.producteur ? `Producteur : ${produit.producteur}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : '',
+    `Catégorie : ${produit.categorie || 'vin'}`,
+    produit.description ? `Description du produit : ${produit.description}` : '',
+  ].filter(Boolean);
+  contenu.push({ type: 'text', text: lignes.join('\n') });
+  const texte = await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 400,
+    system: SYSTEME_ACCORDS,
+    messages: [{ role: 'user', content: contenu }],
+  });
+  return lignesAccords(sansTirets(texte));
 }
 
 /** Vérifie que la clé fonctionne, avec une toute petite demande. */
