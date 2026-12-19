@@ -137,7 +137,7 @@ body.code-lu .viseur-laser { background: var(--aime); box-shadow: 0 0 16px var(-
 .verdict-produit img, .verdict-produit .vignette-vide { width: 72px; height: 72px; border-radius: 12px; object-fit: cover; flex: none; }
 .verdict-nom { font-family: var(--serif); font-size: 21px; font-weight: 650; line-height: 1.2; }
 .verdict-sous { font-size: 15px; opacity: .85; margin-top: 2px; }
-.verdict-note { font-style: italic; font-size: 15px; margin-top: 4px; opacity: .95; }
+.verdict-note { font-style: italic; font-size: 15px; margin-top: 4px; opacity: .95; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .verdict-bas { padding: 14px 16px calc(var(--bas) + 14px); display: grid; gap: 10px; background: #00000038; }
 .verdict-bas .rangee { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .verdict-bas .btn-contour { background: #ffffff1f; border-color: #ffffff38; color: inherit; }
@@ -269,7 +269,7 @@ label.declencheur { display: block; }
 .fiche-photo svg { width: 34px; height: 34px; }
 .fiche-nom { font-family: var(--serif); font-size: 28px; font-weight: 700; line-height: 1.15; margin: 0; }
 .fiche-sous { color: var(--texte-doux); margin: 4px 0 14px; }
-.fiche-note { font-style: italic; font-size: 17px; margin: 14px 0 0; padding: 12px 14px; background: var(--surface); border-radius: 12px; border-left: 3px solid var(--vin-clair); }
+.fiche-note { font-style: italic; font-size: 17px; margin: 0 0 4px; padding: 12px 14px; background: var(--surface); border-radius: 12px; border-left: 3px solid var(--vin-clair); }
 .section { margin-top: 22px; }
 .section h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--texte-doux); margin: 0 0 8px; }
 .codes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -320,3 +320,4 @@ label.declencheur { display: block; }
 .rangee-petite .btn-texte { font-size: 16px; }
 .champ-cle { font: inherit; font-size: 16px; color: var(--texte); background: var(--surface-2); border: 1px solid var(--ligne); border-radius: 10px; padding: 12px; width: 100%; -webkit-text-security: disc; outline: none; }
 .champ-cle:focus { border-color: var(--vin-clair); }
+.zone-impressions { font: inherit; font-size: 17px; line-height: 1.45; color: var(--texte); background: var(--surface); border: 1.5px solid var(--vin-clair); border-radius: 12px; padding: 12px 13px; width: 100%; min-height: 140px; resize: vertical; outline: none; margin-bottom: 4px; }

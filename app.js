@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -78,6 +78,7 @@ const etat = {
   majEnAttente: false,
   urlPhoto: null,
   iaEnCours: null,
+  editionImpressions: null,
 };
 
 function indexer() {
@@ -598,7 +599,7 @@ function majListe() {
     return;
   }
   el.innerHTML = liste.map(p => {
-    const sous = [p.producteur, p.millesime, p.note].filter(Boolean).map(esc).join(' · ') || (p.codes && p.codes.length ? '' : 'Sans code-barres');
+    const sous = [p.producteur, p.millesime, (p.note || '').replace(/\s+/g, ' ')].filter(Boolean).map(esc).join(' · ') || (p.codes && p.codes.length ? '' : 'Sans code-barres');
     return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
       <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous}</span></span>
       <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span></button></li>`;
@@ -618,6 +619,7 @@ function majRappel() {
 // ---------- Rendu : fiche ----------
 function ouvrirFiche(id, retour) {
   etat.courant = id;
+  etat.editionImpressions = null;
   if (retour) etat.retourFiche = retour;
   else if (etat.ecran === 'verdict') etat.retourFiche = 'verdict';
   else if (etat.ecran === 'carnet') etat.retourFiche = 'carnet';
@@ -627,6 +629,8 @@ function ouvrirFiche(id, retour) {
 function rendreFiche() {
   const p = etat.parId.get(etat.courant);
   const el = $('#fiche-contenu');
+  const zone = $('#fiche-impressions');
+  const brouillon = zone ? zone.value : null;
   $('#fiche-retour-texte').textContent = etat.retourFiche === 'verdict' ? 'Verdict' : 'Carnet';
   if (!p) { el.innerHTML = ''; return; }
   const sous = [p.producteur, p.millesime, CATEGORIES[p.categorie]].filter(Boolean).map(esc).join(' · ');
@@ -637,7 +641,7 @@ function rendreFiche() {
     <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
     <p class="fiche-sous">${sous || '&nbsp;'}</p>
     <div class="verdicts selecteur">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
-    ${p.note ? `<p class="fiche-note">${esc(p.note)}</p>` : ''}
+    ${blocImpressions(p, brouillon)}
     ${blocDescription(p)}
     <div class="section"><h3>Codes-barres</h3>
       <div class="codes">${(p.codes || []).map(c => `<button class="code" data-action="fiche-retirer-code" data-code="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="petit">Aucun code : ajouté de mémoire.</span>'}</div>
@@ -657,17 +661,31 @@ function rendreFiche() {
   }
 }
 
+function blocImpressions(p, brouillon) {
+  if (etat.editionImpressions === p.id) {
+    const texte = brouillon !== null && brouillon !== undefined ? brouillon : p.note || '';
+    return `<div class="section"><h3>Mes impressions</h3>
+      <textarea id="fiche-impressions" class="zone-impressions" rows="6" maxlength="2000" placeholder="Ce que t'en as pensé : nez, bouche, avec quoi, chez qui. Le micro du clavier marche aussi.">${esc(texte)}</textarea>
+      <div class="rangee-petite"><button class="btn-texte fort" data-action="impressions-enregistrer">Enregistrer</button><button class="btn-texte" data-action="impressions-annuler">Annuler</button></div></div>`;
+  }
+  if (p.note) {
+    return `<div class="section"><h3>Mes impressions</h3><p class="fiche-note">${esc(p.note).replace(/\n/g, '<br>')}</p>
+      <div class="rangee-petite"><button class="btn-texte" data-action="impressions-editer">${ico('memoire')}Modifier</button></div></div>`;
+  }
+  return `<div class="section"><h3>Mes impressions</h3><button class="btn btn-contour btn-large" data-action="impressions-editer">${ico('memoire')}Écrire mes impressions</button></div>`;
+}
+
 function blocDescription(p) {
   if (etat.iaEnCours === p.id) {
-    return `<div class="section"><h3>Description</h3><p class="fiche-description attente">${ico('etincelle')}Claude regarde l'étiquette et rédige…</p></div>`;
+    return `<div class="section"><h3>Description (IA)</h3><p class="fiche-description attente">${ico('etincelle')}Claude regarde l'étiquette et rédige…</p></div>`;
   }
   if (p.description) {
-    return `<div class="section"><h3>Description${p.descriptionIA ? '<span class="marque-ia">proposée par l\'IA</span>' : ''}</h3>
+    return `<div class="section"><h3>Description (IA)${p.descriptionIA ? '' : '<span class="marque-ia">corrigée par toi</span>'}</h3>
       <p class="fiche-description">${esc(p.description).replace(/\n/g, '<br>')}</p>
       <div class="rangee-petite"><button class="btn-texte" data-action="ia-decrire">${ico('etincelle')}Refaire</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-effacer">Effacer</button></div></div>`;
   }
   const cle = PREF.get('cleIA', '');
-  return `<div class="section"><h3>Description</h3>
+  return `<div class="section"><h3>Description (IA)</h3>
     <button class="btn btn-contour btn-large" data-action="ia-decrire">${ico('etincelle')}Proposer une description (IA)</button>
     <p class="petit" style="margin:6px 0 0">${cle ? "Envoie à Claude le nom, le millésime et la photo de l'étiquette. Rien d'autre de ton carnet." : 'À brancher une seule fois : ta clé Claude dans Réglages.'}</p></div>`;
 }
@@ -803,7 +821,7 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'note', 'description', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
     lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
@@ -997,6 +1015,31 @@ const ACTIONS = {
       if (etat.ecran === 'fiche') rendreFiche();
     }
   },
+  'impressions-editer': () => {
+    etat.editionImpressions = etat.courant;
+    rendreFiche();
+    const z = $('#fiche-impressions');
+    if (z) { z.focus(); z.setSelectionRange(z.value.length, z.value.length); z.scrollIntoView({ block: 'center' }); }
+  },
+  'impressions-annuler': () => {
+    const z = $('#fiche-impressions');
+    if (z) z.value = (etat.parId.get(etat.courant) || {}).note || '';
+    etat.editionImpressions = null;
+    rendreFiche();
+  },
+  'impressions-enregistrer': async () => {
+    const p = etat.parId.get(etat.courant);
+    const z = $('#fiche-impressions');
+    if (!p || !z) return;
+    p.note = z.value.trim();
+    p.majLe = maintenant();
+    z.blur();
+    await persister(p);
+    etat.editionImpressions = null;
+    z.value = p.note;
+    rendreFiche();
+    toast('Impressions enregistrées.');
+  },
   'ia-effacer': async () => {
     const p = etat.parId.get(etat.courant);
     if (!p || !confirm('Effacer la description de cette fiche?')) return;
@@ -1069,7 +1112,7 @@ function brancher() {
   }
   $('#f-nom').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'nom'; });
   $('#f-producteur').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'producteur'; });
-  for (const id of ['#f-nom', '#f-producteur', '#f-millesime', '#f-note']) {
+  for (const id of ['#f-nom', '#f-producteur', '#f-millesime']) {
     $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   }
 
