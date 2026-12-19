@@ -2,8 +2,9 @@
 import * as bd from './db.js';
 import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
+import * as ia from './ia.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -33,6 +34,7 @@ const ICONES = {
   correct: S('<circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/>'),
   pas_aime: S('<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>'),
   a_essayer: S('<path d="M7 3.5h10v17l-5-3.8-5 3.8z"/>'),
+  etincelle: S('<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>'),
 };
 const ico = n => ICONES[n] || '';
 
@@ -75,6 +77,7 @@ const etat = {
   reg: null,
   majEnAttente: false,
   urlPhoto: null,
+  iaEnCours: null,
 };
 
 function indexer() {
@@ -307,6 +310,7 @@ function ouvrirForm({ source, code = null, produit = null }) {
     producteur: modif ? produit.producteur || '' : '',
     millesime: modif ? produit.millesime || '' : '',
     note: modif ? produit.note || '' : '',
+    description: modif ? produit.description || '' : '',
     categorie: modif ? produit.categorie || 'vin' : PREF.get('categorie', 'vin'),
     verdict: modif ? produit.verdict : null,
     photo: null,
@@ -332,6 +336,7 @@ function remplirForm() {
   $('#f-producteur').value = f.producteur;
   $('#f-millesime').value = f.millesime;
   $('#f-note').value = f.note;
+  $('#f-description').value = f.description;
   $('#f-categorie').value = f.categorie;
   $('#f-nom').closest('.champ').classList.remove('erreur');
   $('#form-plus').open = f.mode === 'modifier';
@@ -411,6 +416,7 @@ function lireChamps() {
   f.producteur = $('#f-producteur').value.trim();
   f.millesime = $('#f-millesime').value.trim();
   f.note = $('#f-note').value.trim();
+  f.description = $('#f-description').value.trim();
   f.categorie = $('#f-categorie').value;
 }
 
@@ -497,6 +503,7 @@ async function enregistrerForm(verdict) {
     if (f.mode === 'creer') {
       const p = {
         id: uid(), nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie,
+        description: f.description, descriptionIA: false,
         verdict, codes: f.code ? [f.code] : [], photoId: null, vignette: null,
         creeLe: t, majLe: t, verdictLe: t, historique: [{ d: t, v: verdict }],
       };
@@ -509,7 +516,8 @@ async function enregistrerForm(verdict) {
     } else {
       const p = etat.parId.get(f.id);
       if (!p) { etat.form = null; aller('carnet'); return; }
-      Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie, majLe: t });
+      if ((p.description || '') !== f.description) p.descriptionIA = false;
+      Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, categorie: f.categorie, majLe: t });
       changerVerdict(p, verdict);
       const photos = [];
       if (f.photo) { p.photoId = p.photoId || p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
@@ -552,7 +560,7 @@ async function lierAuProduit(id) {
 
 // ---------- Rendu : carnet ----------
 function texteRecherche(p) {
-  return norm([p.nom, p.producteur, p.note, p.millesime, CATEGORIES[p.categorie], (p.codes || []).join(' ')].join(' '));
+  return norm([p.nom, p.producteur, p.note, p.description, p.millesime, CATEGORIES[p.categorie], (p.codes || []).join(' ')].join(' '));
 }
 
 function filtrerTexte() {
@@ -630,6 +638,7 @@ function rendreFiche() {
     <p class="fiche-sous">${sous || '&nbsp;'}</p>
     <div class="verdicts selecteur">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
     ${p.note ? `<p class="fiche-note">${esc(p.note)}</p>` : ''}
+    ${blocDescription(p)}
     <div class="section"><h3>Codes-barres</h3>
       <div class="codes">${(p.codes || []).map(c => `<button class="code" data-action="fiche-retirer-code" data-code="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="petit">Aucun code : ajouté de mémoire.</span>'}</div>
       <button class="btn btn-contour btn-large" style="margin-top:10px" data-action="fiche-ajouter-code">${ico('code')}Ajouter un code-barres</button>
@@ -648,6 +657,21 @@ function rendreFiche() {
   }
 }
 
+function blocDescription(p) {
+  if (etat.iaEnCours === p.id) {
+    return `<div class="section"><h3>Description</h3><p class="fiche-description attente">${ico('etincelle')}Claude regarde l'étiquette et rédige…</p></div>`;
+  }
+  if (p.description) {
+    return `<div class="section"><h3>Description${p.descriptionIA ? '<span class="marque-ia">proposée par l\'IA</span>' : ''}</h3>
+      <p class="fiche-description">${esc(p.description).replace(/\n/g, '<br>')}</p>
+      <div class="rangee-petite"><button class="btn-texte" data-action="ia-decrire">${ico('etincelle')}Refaire</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-effacer">Effacer</button></div></div>`;
+  }
+  const cle = PREF.get('cleIA', '');
+  return `<div class="section"><h3>Description</h3>
+    <button class="btn btn-contour btn-large" data-action="ia-decrire">${ico('etincelle')}Proposer une description (IA)</button>
+    <p class="petit" style="margin:6px 0 0">${cle ? "Envoie à Claude le nom, le millésime et la photo de l'étiquette. Rien d'autre de ton carnet." : 'À brancher une seule fois : ta clé Claude dans Réglages.'}</p></div>`;
+}
+
 // ---------- Rendu : réglages ----------
 function rendreReglages() {
   const n = etat.produits.length;
@@ -655,6 +679,8 @@ function rendreReglages() {
   const d = PREF.get('dernierExport', null);
   const ocrActif = PREF.get('ocr', true);
   const ocrPret = PREF.get('ocrPret', '') === OCR_VERSION;
+  const cleIA = PREF.get('cleIA', '');
+  const modeleIA = PREF.get('modeleIA', ia.MODELE_DEFAUT);
   $('#reglages-contenu').innerHTML = `
     <div class="bloc">
       <h2>Sauvegarde</h2>
@@ -683,9 +709,19 @@ function rendreReglages() {
       <p>${ocrPret ? 'Prête, même hors ligne. La lecture se fait sur le téléphone.' : 'Pas encore téléchargée (environ 5 Mo). Elle se télécharge seule à la prochaine ouverture avec Internet.'}</p>
       ${ocrPret || !ocrActif ? '' : '<button class="btn btn-contour" data-action="ocr-telecharger">Télécharger maintenant</button>'}
     </div>
+    <div class="bloc" id="r-ia">
+      <h2>Description par l'IA</h2>
+      <p>Facultatif. Sur une fiche, « Proposer une description » demande à Claude un petit texte : style, région, accords. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
+      ${cleIA ? `<div class="ligne-reglage"><span>Clé enregistrée</span><span>se termine par ${esc(cleIA.slice(-4))}</span></div>
+        <button class="btn btn-contour" data-action="ia-tester">Tester la clé</button>
+        <button class="btn-texte btn-danger" style="justify-content:center" data-action="ia-cle-effacer">Retirer la clé de ce téléphone</button>`
+      : `<input id="r-cle" class="champ-cle" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Colle ta clé ici (sk-ant-…)">
+        <button class="btn btn-plein" data-action="ia-cle-enregistrer">Enregistrer la clé</button>`}
+      <select id="r-modele">${Object.entries(ia.MODELES).map(([id, l]) => `<option value="${id}"${id === modeleIA ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    </div>
     <div class="bloc">
       <h2>À propos</h2>
-      <p>Déjà bu ${VERSION}. Aucun compte, aucun serveur : tes verdicts, tes notes et tes photos restent dans ce téléphone. Pour les 18 ans et plus.</p>
+      <p>Déjà bu ${VERSION}. Aucun compte, aucun serveur : tes verdicts, tes notes et tes photos restent dans ce téléphone. Seule exception, quand tu le demandes : le nom, le millésime et la photo de l'étiquette partent à Claude pour la description. Pour les 18 ans et plus.</p>
       <button class="btn btn-contour" data-action="maj-verifier">Chercher une mise à jour</button>
     </div>`;
   (async () => {
@@ -767,9 +803,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'note', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'note', 'description', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -935,6 +971,63 @@ const ACTIONS = {
     aller('carnet');
   },
 
+  'ia-decrire': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p || etat.iaEnCours) return;
+    const cle = PREF.get('cleIA', '');
+    if (!cle) {
+      toast("Ajoute d'abord ta clé Claude dans Réglages.", 3500);
+      aller('reglages');
+      setTimeout(() => { const b = $('#r-ia'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+      return;
+    }
+    etat.iaEnCours = p.id;
+    rendreFiche();
+    try {
+      const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
+      const texte = await ia.decrire({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
+      p.description = texte;
+      p.descriptionIA = true;
+      p.majLe = maintenant();
+      await persister(p);
+    } catch (e) {
+      toast(esc(e.message || e), 5000);
+    } finally {
+      etat.iaEnCours = null;
+      if (etat.ecran === 'fiche') rendreFiche();
+    }
+  },
+  'ia-effacer': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p || !confirm('Effacer la description de cette fiche?')) return;
+    p.description = '';
+    p.descriptionIA = false;
+    p.majLe = maintenant();
+    await persister(p);
+    rendreFiche();
+  },
+  'ia-cle-enregistrer': async () => {
+    const champ = $('#r-cle');
+    const v = (champ ? champ.value : '').trim();
+    if (!/^sk-ant-/.test(v)) { toast('Ça ne ressemble pas à une clé Claude : elle commence par sk-ant-.', 4000); return; }
+    PREF.set('cleIA', v);
+    rendreReglages();
+    toast('Clé enregistrée. Je la teste…', 8000);
+    try { await ia.tester(v, PREF.get('modeleIA', ia.MODELE_DEFAUT)); toast('Clé valide : essaie « Proposer une description » sur une fiche.', 4000); }
+    catch (e) { toast(esc(e.message || e), 5000); }
+  },
+  'ia-tester': async () => {
+    toast('Test en cours…', 8000);
+    try { await ia.tester(PREF.get('cleIA', ''), PREF.get('modeleIA', ia.MODELE_DEFAUT)); toast('Clé valide.'); }
+    catch (e) { toast(esc(e.message || e), 5000); }
+  },
+  'ia-cle-effacer': () => {
+    if (!confirm('Retirer la clé de ce téléphone? Tes descriptions restent dans tes fiches.')) return;
+    PREF.set('cleIA', '');
+    rendreReglages();
+    toast('Clé retirée.');
+  },
+
   'exporter': () => exporter(),
   'exporter-csv': () => exporterCsv(),
   'importer': () => $('#input-import').click(),
@@ -971,7 +1064,7 @@ function brancher() {
     e.target.closest('.champ').classList.remove('erreur');
     majLiens();
   });
-  for (const k of ['producteur', 'millesime', 'note', 'categorie']) {
+  for (const k of ['producteur', 'millesime', 'note', 'description', 'categorie']) {
     $('#f-' + k).addEventListener('input', e => { if (etat.form) etat.form[k] = e.target.value; });
   }
   $('#f-nom').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'nom'; });
@@ -1020,6 +1113,9 @@ function brancher() {
       PREF.set('camera', e.target.value);
       scan.arreterCamera();
       toast('Caméra choisie : elle servira au prochain scan.');
+    } else if (e.target.id === 'r-modele') {
+      PREF.set('modeleIA', e.target.value);
+      toast('Modèle choisi.');
     } else if (e.target.id === 'r-ocr') {
       PREF.set('ocr', e.target.checked);
       rendreReglages();

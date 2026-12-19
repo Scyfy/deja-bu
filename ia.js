@@ -1,0 +1,114 @@
+// Déjà bu : description proposée par l'IA (Claude), à la demande seulement.
+// La clé reste dans ce téléphone. On envoie le nom, le producteur, le millésime,
+// la catégorie et la photo de l'étiquette : rien d'autre (ni verdict, ni note, ni carnet).
+const URL_API = 'https://api.anthropic.com/v1/messages';
+
+export const MODELES = {
+  'claude-sonnet-5-5': 'Sonnet 5.5 : plus calé en vin (environ 1 ¢ la description)',
+  'claude-haiku-5-5': 'Haiku 5.5 : économique, un peu moins précis',
+};
+export const MODELE_DEFAUT = 'claude-sonnet-5-5';
+
+const SYSTEME = `Tu aides un amateur de vin québécois à tenir son carnet de dégustation personnel.
+À partir du nom, du producteur, du millésime et de la photo de l'étiquette (s'il y en a une), rédige une courte description probable du produit, en français du Québec, sur un ton naturel et chaleureux.
+Format : deux ou trois phrases sur ce que c'est (région, appellation, cépage ou style, si tu le sais) et le profil probable en bouche, puis une dernière ligne qui commence par « Accords : » avec trois ou quatre plats simples de tous les jours.
+Écris « probablement » quand tu n'es pas certain. Si tu ne reconnais pas le produit, décris ce que l'étiquette ou l'appellation laisse attendre, et dis-le franchement.
+N'invente jamais de prix, de note, de médaille, de degré d'alcool ni de chiffre précis.
+Pas de titre, pas de liste, pas de markdown. N'utilise jamais le tiret long ni le demi-tiret : des virgules, des deux-points ou des phrases séparées à la place.`;
+
+function versBase64(buffer) {
+  const octets = new Uint8Array(buffer);
+  let binaire = '';
+  for (let i = 0; i < octets.length; i += 0x8000) binaire += String.fromCharCode.apply(null, octets.subarray(i, i + 0x8000));
+  return btoa(binaire);
+}
+
+/** Réduit la photo (moins de jetons, réponse plus rapide). Renvoie du base64 JPEG ou null. */
+async function photoPourIa(photo) {
+  if (!photo || !photo.donnees) return null;
+  try {
+    const bitmap = await createImageBitmap(new Blob([photo.donnees], { type: photo.type || 'image/jpeg' }));
+    const e = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bitmap.width * e);
+    c.height = Math.round(bitmap.height * e);
+    c.getContext('2d').drawImage(bitmap, 0, 0, c.width, c.height);
+    if (bitmap.close) bitmap.close();
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
+    return versBase64(await blob.arrayBuffer());
+  } catch {
+    return versBase64(photo.donnees);
+  }
+}
+
+function sansTirets(t) {
+  return t.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/\*\*/g, '').trim();
+}
+
+function messageErreur(statut, corps) {
+  const m = (corps && corps.error && corps.error.message) || '';
+  if (statut === 401 || statut === 403) return 'Clé refusée : vérifie-la dans Réglages.';
+  if (/credit|balance|billing/i.test(m)) return 'Plus de crédit dans ton compte Claude : ajoutes-en dans la Console.';
+  if (statut === 429) return 'Trop de demandes d\'un coup : réessaie dans une minute.';
+  if (statut === 404 || /model/i.test(m)) return 'Modèle introuvable : choisis-en un autre dans Réglages.';
+  if (statut >= 500) return 'Le service de Claude est occupé : réessaie dans un moment.';
+  return `Erreur ${statut}${m ? ` : ${m}` : ''}`;
+}
+
+async function appeler(cle, corps) {
+  if (!navigator.onLine) throw new Error('Il faut Internet pour ça.');
+  let rep;
+  try {
+    rep = await fetch(URL_API, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': cle,
+        'anthropic-version': '2023-06-01',
+        // La clé est celle de l'utilisateur, gardée dans son propre téléphone.
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify(corps),
+    });
+  } catch {
+    throw new Error('Pas de réponse : vérifie ta connexion Internet.');
+  }
+  let donnees = null;
+  try { donnees = await rep.json(); } catch { /* corps vide */ }
+  if (!rep.ok) throw new Error(messageErreur(rep.status, donnees));
+  const texte = ((donnees && donnees.content) || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
+  if (!texte) throw new Error('Réponse vide : réessaie.');
+  return texte;
+}
+
+/** Propose une description du produit. */
+export async function decrire({ cle, modele, produit, photo }) {
+  const contenu = [];
+  const image = await photoPourIa(photo);
+  if (image) contenu.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } });
+  const lignes = [
+    `Nom : ${produit.nom || '(inconnu, lis-le sur l\'étiquette)'}`,
+    produit.producteur ? `Producteur : ${produit.producteur}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : '',
+    `Catégorie : ${produit.categorie || 'vin'}`,
+    image ? 'La photo est celle de l\'étiquette.' : 'Pas de photo de l\'étiquette.',
+  ].filter(Boolean);
+  contenu.push({ type: 'text', text: lignes.join('\n') });
+  const texte = await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 500,
+    system: SYSTEME,
+    messages: [{ role: 'user', content: contenu }],
+  });
+  return sansTirets(texte);
+}
+
+/** Vérifie que la clé fonctionne, avec une toute petite demande. */
+export async function tester(cle, modele) {
+  await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 5,
+    messages: [{ role: 'user', content: 'Réponds seulement : OK' }],
+  });
+  return true;
+}

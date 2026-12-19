@@ -9,6 +9,7 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 - Produit inconnu : photo de l'étiquette, nom confirmé (mots lus sur la photo, sur le téléphone), puis verdict.
 - Listes, recherche par nom, mode rafale, ajout de mémoire, export et import.
 - Hors ligne, sans compte. Rien n'est envoyé à un serveur : le site sert seulement les fichiers de l'appli, le carnet reste dans le téléphone (IndexedDB).
+- v0.2 : description proposée par l'IA, à la demande, avec la clé de l'API Claude de l'utilisateur, gardée dans son téléphone. Seuls le nom, le producteur, le millésime, la catégorie et la photo de l'étiquette sont envoyés à Claude.
 
 ## Fichiers
 
@@ -19,6 +20,7 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 | `db.js` | Le stockage local (IndexedDB) |
 | `scanner.js` | La caméra et la lecture des codes (zxing-wasm) |
 | `ocr.js` | La lecture de l'étiquette (Tesseract, langue française) |
+| `ia.js` | La description proposée par Claude (API, à la demande) |
 | `sw.js` | Le service worker : l'appli marche hors ligne |
 | `vendor/` | Les librairies, copiées ici pour ne rien charger d'ailleurs |
 
