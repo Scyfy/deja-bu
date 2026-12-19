@@ -327,3 +327,10 @@ label.declencheur { display: block; }
 .accords b { font-family: var(--serif); font-size: 17px; }
 .accords span { font-size: 15px; color: var(--texte-doux); }
 .erreur-ia { margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; background: #3b1412; border: 1px solid #7a2a24; color: #f2b8b2; font-size: 15px; }
+.service li.estime b::after { content: " (estimation)"; font-family: var(--sans); font-size: 12px; font-weight: 500; color: var(--correct); }
+.renvoi { font-size: 11px; margin-left: 2px; }
+.renvoi a { display: inline-block; min-width: 18px; padding: 1px 5px; margin-left: 2px; border-radius: 6px; background: var(--vin); color: #fff; text-decoration: none; text-align: center; line-height: 1.4; }
+.sources { list-style: none; margin: 10px 0 6px; padding: 0; display: grid; gap: 6px; }
+.sources a { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--ligne); color: var(--texte); text-decoration: none; font-size: 15px; }
+.sources .num { grid-row: span 2; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--vin); color: #fff; font-size: 12px; font-weight: 700; }
+.sources small { grid-column: 2; color: var(--texte-pale); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

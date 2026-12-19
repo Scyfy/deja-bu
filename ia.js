@@ -80,7 +80,7 @@ async function envoyer(cle, corps) {
   }
 }
 
-async function appeler(cle, corps) {
+async function appelerBrut(cle, corps) {
   if (!navigator.onLine) throw new Error('Il faut Internet pour ça.');
   const reflexion = SANS_REFLEXION[corps.model];
   let demande = reflexion ? { ...corps, thinking: reflexion } : corps;
@@ -95,6 +95,11 @@ async function appeler(cle, corps) {
     try { donnees = await rep.json(); } catch { /* corps vide */ }
   }
   if (!rep.ok) throw new Error(messageErreur(rep.status, donnees));
+  return donnees;
+}
+
+async function appeler(cle, corps) {
+  const donnees = await appelerBrut(cle, corps);
   const texte = ((donnees && donnees.content) || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
   if (!texte) {
     const raison = donnees && donnees.stop_reason;
@@ -160,6 +165,68 @@ export async function accords({ cle, modele, produit, photo }) {
     messages: [{ role: 'user', content: contenu }],
   });
   return lignesAccords(sansTirets(texte));
+}
+
+// ---------- Service et garde : recherche sur des sites spécialisés, avec sources ----------
+const SYSTEME_SERVICE = `Tu aides un amateur de vin québécois à bien servir une bouteille précise de son carnet.
+Cherche sur le web, pour CE vin précis (producteur, cuvée, millésime), quatre renseignements : la température de service, s'il faut le passer en carafe (et combien de temps), son potentiel de garde, et le meilleur moment pour l'ouvrir.
+Sources à privilégier, dans cet ordre : la fiche technique du producteur sur son site officiel; les critiques et guides spécialisés (Decanter, Jancis Robinson, Wine Spectator, Vinous, Wine Enthusiast, James Suckling, Wine Advocate, le Guide Hachette des vins, La Revue du vin de France, Bettane+Desseauve, Chacun son vin); les fenêtres de dégustation de CellarTracker. La SAQ seulement en dernier recours. Évite les sites de vente sans contenu d'expert, les forums et les réseaux sociaux.
+Fais tes recherches d'abord, sans rien écrire avant. Ensuite, réponds en exactement quatre lignes, en français du Québec, sans rien avant ni après :
+Température : ...
+Carafe : ...
+Garde : ...
+Meilleur moment : ...
+Chaque ligne s'appuie sur une source trouvée pour ce vin ou ce millésime. Si tu ne trouves pas de source fiable pour une ligne, commence-la par « Estimation : » et dis sur quoi elle repose (style, appellation, millésime). N'invente jamais une source ni un chiffre. Pas de markdown. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+const SITES_EXCLUS = ['pinterest.com', 'facebook.com', 'instagram.com', 'tiktok.com', 'reddit.com', 'quora.com', 'youtube.com'];
+
+/** Cherche comment servir ce vin, avec les sources citées. Renvoie { segments: [{t, c:[indices]}], sources: [{url, titre}] }. */
+export async function service({ cle, modele, produit }) {
+  const code = (produit.codes || [])[0];
+  const lignes = [
+    `Vin : ${produit.nom || '(nom inconnu)'}`,
+    produit.producteur ? `Producteur : ${produit.producteur}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    `Catégorie : ${produit.categorie || 'vin'}`,
+    code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
+    produit.description ? `Ce qu'on sait déjà : ${produit.description}` : '',
+  ].filter(Boolean);
+  const messages = [{ role: 'user', content: lignes.join('\n') }];
+  const corps = {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 3000,
+    system: SYSTEME_SERVICE,
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4, blocked_domains: SITES_EXCLUS }],
+    messages,
+  };
+  let contenu = [];
+  for (let tour = 0; tour < 3; tour++) {
+    const donnees = await appelerBrut(cle, { ...corps, messages });
+    contenu = contenu.concat((donnees && donnees.content) || []);
+    if (!donnees || donnees.stop_reason !== 'pause_turn') break;
+    // Recherche longue : on laisse Claude continuer là où il était rendu.
+    messages.push({ role: 'assistant', content: donnees.content });
+  }
+  // Le texte utile vient après la dernière recherche.
+  let debut = 0;
+  contenu.forEach((b, i) => { if (b.type === 'web_search_tool_result') debut = i + 1; });
+  const sources = [];
+  const indexDe = (url, titre) => {
+    let i = sources.findIndex(s => s.url === url);
+    if (i < 0) { sources.push({ url, titre: titre || url }); i = sources.length - 1; }
+    return i;
+  };
+  const segments = contenu.slice(debut)
+    .filter(b => b.type === 'text' && b.text)
+    .map(b => ({
+      t: b.text.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/\*\*/g, ''),
+      c: [...new Set((b.citations || []).filter(c => c.url).map(c => indexDe(c.url, c.title)))],
+    }));
+  if (!segments.map(s => s.t).join('').trim()) {
+    const erreur = contenu.find(b => b.type === 'web_search_tool_result' && b.content && b.content.type === 'web_search_tool_result_error');
+    throw new Error(erreur ? `La recherche web n'a pas fonctionné (${erreur.content.error_code}) : réessaie plus tard.` : 'Rien trouvé de fiable pour ce vin : réessaie, ou vérifie le nom et le millésime.');
+  }
+  return { segments, sources };
 }
 
 /** Vérifie que la clé fonctionne, avec une toute petite demande. */

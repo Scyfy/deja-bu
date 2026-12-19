@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.3.3';
+const VERSION = '0.4.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -80,6 +80,7 @@ const etat = {
   iaEnCours: null,
   iaAccordsEnCours: null,
   iaErreur: null,
+  iaServiceEnCours: null,
   editionImpressions: null,
 };
 
@@ -650,6 +651,7 @@ function rendreFiche() {
     ${blocImpressions(p, brouillon)}
     ${blocDescription(p)}
     ${blocAccords(p)}
+    ${blocService(p)}
     <div class="section"><h3>Codes-barres</h3>
       <div class="codes">${(p.codes || []).map(c => `<button class="code" data-action="fiche-retirer-code" data-code="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="petit">Aucun code : ajouté de mémoire.</span>'}</div>
       <button class="btn btn-contour btn-large" style="margin-top:10px" data-action="fiche-ajouter-code">${ico('code')}Ajouter un code-barres</button>
@@ -685,6 +687,45 @@ function blocImpressions(p, brouillon) {
 function erreurIa(p, quoi) {
   const e = etat.iaErreur;
   return e && e.id === p.id && e.quoi === quoi ? `<p class="erreur-ia">${esc(e.message)}</p>` : '';
+}
+
+function texteService(sv) {
+  return sv && sv.segments ? sv.segments.map(s => s.t).join('').trim() : '';
+}
+
+function blocService(p) {
+  const titre = '<h3>Service et garde <span class="marque-ia">avec sources</span></h3>';
+  if (etat.iaServiceEnCours === p.id) {
+    return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude fouille les sites spécialisés… (jusqu'à 30 secondes)</p></div>`;
+  }
+  const sv = p.service;
+  if (sv && sv.segments && sv.segments.length) {
+    let html = '';
+    for (const seg of sv.segments) {
+      html += esc(seg.t);
+      if (seg.c && seg.c.length) {
+        html += '<sup class="renvoi">' + seg.c.map(i => sv.sources[i] ? `<a href="${esc(sv.sources[i].url)}" target="_blank" rel="noopener">${i + 1}</a>` : '').join('') + '</sup>';
+      }
+    }
+    const lignes = html.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+      const m = l.match(/^([^:<]{2,30}?) :\s*(.*)$/);
+      const estime = /Estimation\s*:/i.test(l);
+      const detail = m ? (estime ? m[2].replace(/^Estimation\s*:\s*/i, '') : m[2]) : '';
+      return `<li class="${estime ? 'estime' : ''}">${m ? `<b>${m[1]}</b><span>${detail}</span>` : `<span>${l}</span>`}</li>`;
+    }).join('');
+    const sources = (sv.sources || []).map((s, i) => {
+      let domaine = s.url;
+      try { domaine = new URL(s.url).hostname.replace(/^www\./, ''); } catch { /* adresse brute */ }
+      return `<li><a href="${esc(s.url)}" target="_blank" rel="noopener"><span class="num">${i + 1}</span>${esc(domaine)}<small>${esc(s.titre || '')}</small></a></li>`;
+    }).join('');
+    return `<div class="section">${titre}<ul class="accords service">${lignes}</ul>
+      ${sources ? `<ol class="sources">${sources}</ol>` : '<p class="petit">Aucune source citée : traite ces lignes comme des estimations.</p>'}
+      <p class="petit">Cherché le ${dateCourte(sv.le)}. Touche un numéro pour ouvrir sa source.</p>
+      <div class="rangee-petite"><button class="btn-texte" data-action="ia-service">${ico('recherche')}Refaire</button><button class="btn-texte" data-action="ia-service-effacer">Effacer</button></div></div>`;
+  }
+  return `<div class="section">${titre}${erreurIa(p, 'service')}
+    <button class="btn btn-contour btn-large" data-action="ia-service">${ico('recherche')}Chercher sur des sites spécialisés</button>
+    <p class="petit" style="margin:6px 0 0">Température, carafe, potentiel de garde, moment idéal : Claude cherche chez le producteur, les critiques et les guides, et cite ses sources. Quelques sous par recherche.</p></div>`;
 }
 
 function blocAccords(p) {
@@ -757,7 +798,7 @@ function rendreReglages() {
     </div>
     <div class="bloc" id="r-ia">
       <h2>Description par l'IA</h2>
-      <p>Facultatif. Sur une fiche, Claude peut proposer une description du vin (style, région, profil) et cinq accords mets-vins. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
+      <p>Facultatif. Sur une fiche, Claude peut proposer une description du vin, cinq accords mets-vins, et chercher sur des sites spécialisés comment le servir et le garder, sources à l'appui. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
       ${cleIA ? `<div class="ligne-reglage"><span>Clé enregistrée</span><span>se termine par ${esc(cleIA.slice(-4))}</span></div>
         <button class="btn btn-contour" data-action="ia-tester">Tester la clé</button>
         <button class="btn-texte btn-danger" style="justify-content:center" data-action="ia-cle-effacer">Retirer la clé de ce téléphone</button>`
@@ -849,9 +890,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'service_et_garde', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, texteService(p.service), (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1097,6 +1138,40 @@ const ACTIONS = {
       etat.iaAccordsEnCours = null;
       if (etat.ecran === 'fiche') rendreFiche();
     }
+  },
+  'ia-service': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p || etat.iaServiceEnCours) return;
+    const cle = PREF.get('cleIA', '');
+    if (!cle) {
+      toast("Ajoute d'abord ta clé Claude dans Réglages.", 3500);
+      aller('reglages');
+      setTimeout(() => { const b = $('#r-ia'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+      return;
+    }
+    etat.iaServiceEnCours = p.id;
+    etat.iaErreur = null;
+    rendreFiche();
+    try {
+      const sv = await ia.service({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p });
+      p.service = { ...sv, le: maintenant() };
+      p.majLe = maintenant();
+      await persister(p);
+    } catch (e) {
+      etat.iaErreur = { id: p.id, quoi: 'service', message: e.message || String(e) };
+      toast(esc(e.message || e), 5000);
+    } finally {
+      etat.iaServiceEnCours = null;
+      if (etat.ecran === 'fiche') rendreFiche();
+    }
+  },
+  'ia-service-effacer': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p || !confirm('Effacer le service et garde de cette fiche?')) return;
+    delete p.service;
+    p.majLe = maintenant();
+    await persister(p);
+    rendreFiche();
   },
   'ia-accords-effacer': async () => {
     const p = etat.parId.get(etat.courant);
