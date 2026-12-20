@@ -26,6 +26,7 @@
   <header class="scan-haut">
     <div class="marque">Déjà bu</div>
     <button id="pastille-rafale" class="pastille-rafale" data-action="rafale" hidden><span data-icone="rafale"></span>Rafale · <b id="rafale-compte">0</b></button>
+    <button id="pastille-chasse" class="pastille-rafale pastille-chasse" data-action="chasse-fin" hidden><span data-icone="cible"></span><b id="chasse-plat"></b> · Terminer</button>
     <button id="btn-torche" class="btn-rond" data-action="torche" aria-label="Lampe de poche" hidden><span data-icone="torche"></span></button>
   </header>
 
@@ -37,6 +38,7 @@
   <div class="viseur" aria-hidden="true"><div class="viseur-cadre"><i></i><i></i><i></i><i></i><div class="viseur-laser"></div></div></div>
 
   <div class="scan-bas">
+    <div id="chasse-plateau" class="chasse-plateau" hidden></div>
     <p id="scan-message" class="scan-message">Vise le code-barres de la bouteille</p>
     <div id="scan-attache" class="scan-attache" hidden>
       <span id="scan-attache-texte"></span>
@@ -46,7 +48,8 @@
     <nav class="dock">
       <button class="dock-btn" data-action="aller-carnet"><span data-icone="carnet"></span><span>Carnet</span></button>
       <button id="btn-rafale" class="dock-btn" data-action="rafale"><span data-icone="rafale"></span><span>Rafale</span></button>
-      <button class="dock-btn" data-action="memoire"><span data-icone="memoire"></span><span>De mémoire</span></button>
+      <button class="dock-btn" data-action="memoire"><span data-icone="memoire"></span><span>Mémoire</span></button>
+      <button id="btn-chasse" class="dock-btn" data-action="chasse"><span data-icone="cible"></span><span>Chasse</span></button>
     </nav>
   </div>
 

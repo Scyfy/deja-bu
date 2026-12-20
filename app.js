@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -34,6 +34,7 @@ const ICONES = {
   correct: S('<circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/>'),
   pas_aime: S('<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>'),
   a_essayer: S('<path d="M7 3.5h10v17l-5-3.8-5 3.8z"/>'),
+  cible: S('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>'),
   etincelle: S('<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>'),
 };
 const ico = n => ICONES[n] || '';
@@ -81,6 +82,7 @@ const etat = {
   iaAccordsEnCours: null,
   iaErreur: null,
   iaServiceEnCours: null,
+  chasse: null,
   editionImpressions: null,
 };
 
@@ -206,6 +208,7 @@ function surCode(code, { force = false } = {}) {
   signalLu();
   etat.dernierCode = code;
   if (etat.attacheA) { attacherCode(code); return; }
+  if (etat.chasse) { chasserCode(code); return; }
   const p = etat.parCode.get(code);
   if (etat.rafale) {
     if (p) {
@@ -217,6 +220,103 @@ function surCode(code, { force = false } = {}) {
   }
   if (p) { ignorer(code, 2500); montrerVerdict(p.id); }
   else ouvrirForm({ source: 'scan', code });
+}
+
+// ---------- Mode chasse ----------
+const ORDRE_CHASSE = { bon: 0, possible: 1, attente: 2, eviter: 3, inconnu: 4 };
+const LIBELLE_CHASSE = { bon: 'Bon choix', possible: 'Ça peut aller', eviter: 'À éviter', inconnu: 'Pas reconnu', attente: '' };
+
+function relancerScan() { if (etat.ecran === 'scan' && etat.cameraOk) scan.lancerLecture(); }
+
+function demarrerChasse(plat) {
+  plat = String(plat || '').trim();
+  if (!plat) { toast('Dis-moi le plat.'); return; }
+  etat.chasse = { plat: plat.slice(0, 60), resultats: [] };
+  etat.rafale = false;
+  majRafale();
+  majChasse();
+  if (etat.ecran !== 'scan') aller('scan');
+  toast(`Chasse « ${esc(etat.chasse.plat)} » : scanne les bouteilles une à une.`, 3000);
+}
+
+async function chasserCode(code) {
+  const ch = etat.chasse;
+  ignorer(code, 6000);
+  const deja = ch.resultats.find(r => r.code === code);
+  if (deja) {
+    ch.resultats = [deja, ...ch.resultats.filter(r => r !== deja)];
+    majChasse();
+    relancerScan();
+    return;
+  }
+  const canevas = scan.capturerImage();
+  const r = { code, note: 'attente', nom: '', raison: 'Claude regarde la bouteille…', b64: null };
+  ch.resultats.unshift(r);
+  majChasse();
+  relancerScan();
+  await evaluerChasse(r, canevas);
+}
+
+async function evaluerChasse(r, canevas) {
+  const ch = etat.chasse;
+  if (!ch) return;
+  r.note = 'attente';
+  r.raison = 'Claude regarde la bouteille…';
+  majChasse();
+  try {
+    if (canevas) r.b64 = await ia.canevasEnBase64(canevas);
+    if (!r.b64) throw new Error("L'image n'était pas prête : réessaie.");
+    Object.assign(r, await ia.chasse({ cle: PREF.get('cleIA', ''), modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), plat: ch.plat, image: r.b64 }));
+    if (r.note === 'inconnu' && !r.raison) r.raison = "Montre l'étiquette avant, puis touche Réessayer.";
+  } catch (e) {
+    r.note = 'inconnu';
+    r.raison = e.message || String(e);
+  }
+  if (etat.chasse === ch) {
+    majChasse();
+    if (!$('#feuille').hidden && $('#feuille-boite .liste-chasse')) montrerResultatsChasse();
+  }
+}
+
+function carteChasse(r, dansFeuille) {
+  const p = etat.parCode.get(r.code);
+  const nom = r.nom || (p && p.nom) || (r.note === 'attente' ? `Bouteille …${r.code.slice(-4)}` : 'Vin non reconnu');
+  const verdict = p ? ` <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span>` : '';
+  let bouton = '';
+  if (r.note === 'inconnu' && !dansFeuille) bouton = `<button class="btn-mini" data-action="chasse-reessayer" data-code="${esc(r.code)}">Réessayer</button>`;
+  else if (!p && r.note !== 'attente' && r.note !== 'inconnu') bouton = `<button class="btn-mini" data-action="chasse-ajouter" data-code="${esc(r.code)}">+ À essayer</button>`;
+  const libelle = LIBELLE_CHASSE[r.note];
+  return `<div class="carte-chasse ${r.note}"><span class="feu"></span><span class="t"><span class="n">${esc(nom)}</span>${verdict}<br><span class="r">${libelle ? `<b>${libelle}</b> : ` : ''}${esc(r.raison)}</span></span>${bouton}</div>`;
+}
+
+function majChasse() {
+  const ch = etat.chasse;
+  $('#pastille-chasse').hidden = !ch;
+  $('#btn-chasse').classList.toggle('actif-chasse', !!ch);
+  const plateau = $('#chasse-plateau');
+  plateau.hidden = !ch || !ch.resultats.length;
+  if (ch) {
+    $('#chasse-plat').textContent = ch.plat;
+    const n = ch.resultats.length;
+    plateau.innerHTML = ch.resultats.slice(0, 3).map(r => carteChasse(r, false)).join('')
+      + (n > 3 ? `<button class="lien-discret" data-action="chasse-liste">Voir les ${n} bouteilles</button>` : '');
+  } else plateau.innerHTML = '';
+  majRafale();
+}
+
+function montrerResultatsChasse() {
+  const ch = etat.chasse;
+  if (!ch) return;
+  const tries = [...ch.resultats].sort((a, b) => ORDRE_CHASSE[a.note] - ORDRE_CHASSE[b.note]);
+  const bons = ch.resultats.filter(r => r.note === 'bon').length;
+  feuille(`<h2>Chasse « ${esc(ch.plat)} »</h2>
+    <p>${ch.resultats.length} bouteille${ch.resultats.length > 1 ? 's' : ''} scannée${ch.resultats.length > 1 ? 's' : ''}, ${bons} bon${bons > 1 ? 's' : ''} choix.</p>
+    <ul class="liste-chasse">${tries.map(r => `<li>${carteChasse(r, true)}</li>`).join('') || '<li class="petit">Aucune bouteille encore.</li>'}</ul>
+    <button class="btn btn-plein" data-feuille="continuer">${ico('cible')}Continuer la chasse</button>
+    <button class="btn btn-contour" data-feuille="terminer">Terminer la chasse</button>`, {
+    continuer: () => {},
+    terminer: () => { etat.chasse = null; majChasse(); toast('Chasse terminée.'); },
+  });
 }
 
 async function attacherCode(code) {
@@ -250,9 +350,11 @@ function majRafale() {
   $('#pastille-rafale').hidden = !etat.rafale;
   $('#rafale-compte').textContent = etat.rafaleCompte;
   $('#btn-rafale').classList.toggle('actif', etat.rafale);
-  $('#scan-message').textContent = etat.rafale
-    ? 'Rafale : scanne, photo, nom, verdict, et on enchaîne'
-    : 'Vise le code-barres de la bouteille';
+  $('#scan-message').textContent = etat.chasse
+    ? `Chasse « ${etat.chasse.plat} » : scanne les bouteilles une à une`
+    : etat.rafale
+      ? 'Rafale : scanne, photo, nom, verdict, et on enchaîne'
+      : 'Vise le code-barres de la bouteille';
 }
 
 // ---------- Rendu : verdict ----------
@@ -830,7 +932,7 @@ function rendreReglages() {
   })();
 }
 
-const RENDUS = { verdict: rendreVerdict, carnet: rendreCarnet, fiche: rendreFiche, reglages: rendreReglages, scan: () => { majRafale(); majAttache(); } };
+const RENDUS = { verdict: rendreVerdict, carnet: rendreCarnet, fiche: rendreFiche, reglages: rendreReglages, scan: () => { majChasse(); majAttache(); } };
 
 // ---------- Sauvegarde : export et import ----------
 function blobVersDataUrl(blob) {
@@ -926,8 +1028,9 @@ async function importer(fichier) {
 }
 
 // ---------- Feuille et toast ----------
-function feuille(html, actions) {
+function feuille(html, actions, { haut = false } = {}) {
   const f = $('#feuille');
+  f.classList.toggle('haut', haut);
   $('#feuille-boite').innerHTML = html;
   f.hidden = false;
   const fermer = () => { f.hidden = true; $('#feuille-boite').innerHTML = ''; f.onclick = null; };
@@ -935,8 +1038,11 @@ function feuille(html, actions) {
     const b = e.target.closest('[data-feuille]');
     if (!b && e.target !== f) return;
     const nom = b ? b.dataset.feuille : 'non';
+    const valeurs = {};
+    $('#feuille-boite').querySelectorAll('input').forEach(i => { valeurs[i.name || i.id] = i.value; });
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     fermer();
-    if (actions[nom]) actions[nom]();
+    if (actions[nom]) actions[nom](valeurs, b);
   };
 }
 
@@ -1210,6 +1316,65 @@ const ACTIONS = {
     PREF.set('cleIA', '');
     rendreReglages();
     toast('Clé retirée.');
+  },
+
+  'chasse': () => {
+    if (etat.chasse) { montrerResultatsChasse(); return; }
+    if (!PREF.get('cleIA', '')) {
+      toast("La chasse utilise Claude : ajoute d'abord ta clé dans Réglages.", 3500);
+      aller('reglages');
+      setTimeout(() => { const b = $('#r-ia'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+      return;
+    }
+    const plats = ['Lasagne', 'Pizza', 'Saumon', 'Steak sur le BBQ', 'Poulet rôti', 'Plateau de fromages', 'Sushis', 'Pâtes à la crème', 'Tourtière', 'Fondue chinoise'];
+    feuille(`<h2>Chasse : avec quoi?</h2>
+      <p>Dis-moi le plat, puis scanne les bouteilles une à une. Chacune s'allume en vert, en jaune ou en rouge.</p>
+      <input id="plat" class="champ-plat" type="text" autocomplete="off" autocorrect="off" enterkeyhint="go" maxlength="60" placeholder="Ex. lasagne">
+      <div class="suggestions-plats">${plats.map(x => `<button class="puce" data-feuille="plat" data-valeur="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <button class="btn btn-plein" data-feuille="go">${ico('cible')}Commencer la chasse</button>
+      <p class="petit">Environ 1 ¢ par bouteille, avec ta clé. Seule la photo de la bouteille part chez Claude.</p>
+      <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+      go: v => demarrerChasse(v.plat),
+      plat: (v, b) => demarrerChasse(b.dataset.valeur),
+    }, { haut: true });
+    const champ = $('#plat');
+    champ.focus();
+    champ.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#feuille-boite [data-feuille="go"]').click(); } });
+  },
+  'chasse-fin': () => montrerResultatsChasse(),
+  'chasse-liste': () => montrerResultatsChasse(),
+  'chasse-reessayer': el => {
+    const ch = etat.chasse;
+    const r = ch && ch.resultats.find(x => x.code === el.dataset.code);
+    if (!r) return;
+    const canevas = scan.capturerImage();
+    if (!canevas) { toast("L'image n'est pas prête : réessaie."); return; }
+    evaluerChasse(r, canevas);
+  },
+  'chasse-ajouter': async el => {
+    const ch = etat.chasse;
+    const r = ch && ch.resultats.find(x => x.code === el.dataset.code);
+    if (!r || etat.parCode.has(r.code)) return;
+    const t = maintenant();
+    const p = {
+      id: uid(), nom: r.nom || '', producteur: '', millesime: '', note: `Repéré pour : ${ch.plat}`, categorie: 'vin',
+      description: '', descriptionIA: false, accords: '', verdict: 'a_essayer', codes: [r.code], photoId: null, vignette: null,
+      creeLe: t, majLe: t, verdictLe: t, historique: [{ d: t, v: 'a_essayer' }],
+    };
+    const photos = [];
+    if (r.b64) {
+      try {
+        const blob = await (await fetch(`data:image/jpeg;base64,${r.b64}`)).blob();
+        const { blob: grande, vignette: vig } = await compresser(await fichierVersImage(blob));
+        p.photoId = p.id;
+        p.vignette = vig;
+        photos.push(await photoPourBd(p.photoId, grande));
+      } catch { /* sans photo */ }
+    }
+    await persister(p, photos);
+    toast(`Ajouté à À essayer : ${esc(nomDe(p))}`);
+    majChasse();
+    if (!$('#feuille').hidden && $('#feuille-boite .liste-chasse')) montrerResultatsChasse();
   },
 
   'exporter': () => exporter(),

@@ -108,7 +108,7 @@ body.code-lu .viseur-laser { background: var(--aime); box-shadow: 0 0 16px var(-
 .scan-attache { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 6px; padding: 10px 12px; border-radius: 12px; background: var(--a-essayer); color: #fff; font-weight: 600; font-size: 15px; }
 .scan-attache .btn-texte { color: #fff; text-decoration: underline; }
 .lien-discret { font-size: 14px; color: #ffffffb0; padding: 6px 10px; margin-bottom: 8px; text-decoration: underline; text-underline-offset: 3px; }
-.dock { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.dock { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .dock-btn {
   display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 6px;
   border-radius: 18px; background: #1d1216d9; border: 1px solid #ffffff1f; font-size: 14px; font-weight: 600;
@@ -334,3 +334,24 @@ label.declencheur { display: block; }
 .sources a { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--ligne); color: var(--texte); text-decoration: none; font-size: 15px; }
 .sources .num { grid-row: span 2; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--vin); color: #fff; font-size: 12px; font-weight: 700; }
 .sources small { grid-column: 2; color: var(--texte-pale); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Mode chasse ---------- */
+.pastille-chasse { background: var(--a-essayer); color: #fff; }
+.dock-btn.actif-chasse { background: var(--a-essayer); color: #fff; border-color: transparent; }
+.chasse-plateau { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; text-align: left; }
+.carte-chasse { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 14px; background: #1d1216ee; border: 1px solid #ffffff26; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.carte-chasse .feu { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--texte-pale); }
+.carte-chasse.bon { border-color: var(--aime); } .carte-chasse.bon .feu { background: var(--aime); box-shadow: 0 0 10px var(--aime); }
+.carte-chasse.possible { border-color: var(--correct); } .carte-chasse.possible .feu { background: var(--correct); }
+.carte-chasse.eviter { border-color: var(--pas-aime); } .carte-chasse.eviter .feu { background: var(--pas-aime); }
+.carte-chasse.attente .feu { animation: pulse 1s ease-in-out infinite; background: #fff; }
+.carte-chasse .t { flex: 1; min-width: 0; }
+.carte-chasse .n { font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.carte-chasse .r { font-size: 13px; color: var(--texte-doux); }
+.carte-chasse .pastille { font-size: 11px; padding: 3px 7px; }
+.carte-chasse .btn-mini { flex: none; font-size: 13px; font-weight: 650; padding: 7px 9px; border-radius: 10px; background: #ffffff1f; }
+.feuille.haut { align-items: flex-start; }
+.feuille.haut .feuille-boite { border-radius: 0 0 22px 22px; padding-top: calc(var(--haut) + 18px); }
+.champ-plat { font: inherit; font-size: 20px; color: var(--texte); background: var(--surface-2); border: 1.5px solid var(--vin-clair); border-radius: 12px; padding: 12px 13px; width: 100%; outline: none; }
+.suggestions-plats { display: flex; flex-wrap: wrap; gap: 6px; }
+.liste-chasse { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 55vh; overflow-y: auto; }

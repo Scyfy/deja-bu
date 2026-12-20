@@ -1,5 +1,5 @@
 // Déjà bu : service worker. Garde l'appli dans le téléphone pour qu'elle marche hors ligne.
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const COQUILLE = 'deja-bu-coquille-' + VERSION;
 const MOTEURS = 'deja-bu-moteurs-1'; // lecture d'étiquette : gros fichiers, gardés d'une version à l'autre
 const FICHIERS = [

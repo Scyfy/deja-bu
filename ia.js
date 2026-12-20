@@ -229,6 +229,51 @@ export async function service({ cle, modele, produit }) {
   return { segments, sources };
 }
 
+// ---------- Mode chasse : cette bouteille va-t-elle avec ce plat? ----------
+const SYSTEME_CHASSE = `Tu aides quelqu'un, debout dans une succursale de la SAQ, à trouver une bouteille pour un plat précis.
+On te montre la photo d'une bouteille, souvent la contre-étiquette, prise au moment où le code-barres a été lu.
+Identifie le vin si tu peux (producteur, cuvée, appellation, couleur, style), puis juge l'accord avec le plat.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"nom": "...", "note": "bon", "raison": "..."}
+« note » vaut "bon" (excellent choix pour ce plat), "possible" (ça peut aller), "eviter" (mauvais accord) ou "inconnu" (la photo ne permet de savoir ni quel vin c'est, ni sa couleur, ni son style).
+« nom » : le nom du vin tel qu'on le dirait (producteur et cuvée), ou "" si tu ne le sais pas.
+« raison » : une phrase de moins de 15 mots, en français du Québec, sur l'accord avec le plat (ou, pour "inconnu", ce qu'il faudrait montrer).
+N'invente pas un nom que tu ne lis pas. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Image d'un canevas, réduite, en base64 JPEG. */
+export async function canevasEnBase64(canevas, max = 1000) {
+  const e = Math.min(1, max / Math.max(canevas.width, canevas.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(canevas.width * e);
+  c.height = Math.round(canevas.height * e);
+  c.getContext('2d').drawImage(canevas, 0, 0, c.width, c.height);
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
+  return versBase64(await blob.arrayBuffer());
+}
+
+/** Juge l'accord entre la bouteille photographiée et le plat. Renvoie { nom, note, raison }. */
+export async function chasse({ cle, modele, plat, image }) {
+  const texte = await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 600,
+    system: SYSTEME_CHASSE,
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+      { type: 'text', text: `Plat : ${plat}` },
+    ] }],
+  });
+  const m = texte.match(/\{[\s\S]*\}/);
+  let r = null;
+  try { r = m ? JSON.parse(m[0]) : null; } catch { r = null; }
+  if (!r) return { nom: '', note: 'inconnu', raison: sansTirets(texte).slice(0, 140) };
+  const notes = ['bon', 'possible', 'eviter', 'inconnu'];
+  return {
+    nom: sansTirets(String(r.nom || '')).slice(0, 80),
+    note: notes.includes(r.note) ? r.note : 'inconnu',
+    raison: sansTirets(String(r.raison || '')).slice(0, 160),
+  };
+}
+
 /** Vérifie que la clé fonctionne, avec une toute petite demande. */
 export async function tester(cle, modele) {
   await appeler(cle, {
