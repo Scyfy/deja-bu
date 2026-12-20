@@ -25,7 +25,7 @@
 <section id="ecran-scan" class="ecran ecran-scan">
   <header class="scan-haut">
     <div class="marque">Déjà bu</div>
-    <button id="pastille-rafale" class="pastille-rafale" data-action="rafale" hidden><span data-icone="rafale"></span>Rafale · <b id="rafale-compte">0</b></button>
+    <button id="pastille-rafale" class="pastille-rafale" data-action="rafale" hidden><span data-icone="rafale"></span><span id="rafale-libelle">Rafale</span> · <b id="rafale-compte">0</b></button>
     <button id="pastille-chasse" class="pastille-rafale pastille-chasse" data-action="chasse-fin" hidden><span data-icone="cible"></span><b id="chasse-plat"></b> · Terminer</button>
     <button id="btn-torche" class="btn-rond" data-action="torche" aria-label="Lampe de poche" hidden><span data-icone="torche"></span></button>
   </header>
@@ -134,6 +134,7 @@
     <button class="btn-icone" data-action="aller-reglages" aria-label="Réglages et sauvegarde"><span data-icone="reglages"></span></button>
   </header>
   <div class="carnet-outils">
+    <button class="btn btn-plein btn-large btn-ouvrir" data-action="ouvrir-quoi"><span data-icone="verre"></span>J'ouvre quoi ce soir?</button>
     <label class="recherche"><span data-icone="recherche"></span><input id="recherche" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Chercher un nom, un producteur, une note"></label>
     <div id="filtres" class="filtres"></div>
   </div>

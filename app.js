@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -34,6 +34,7 @@ const ICONES = {
   correct: S('<circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/>'),
   pas_aime: S('<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>'),
   a_essayer: S('<path d="M7 3.5h10v17l-5-3.8-5 3.8z"/>'),
+  verre: S('<path d="M7 3h10l-.4 5.2a4.6 4.6 0 0 1-9.2 0z"/><path d="M12 13v7.5M8.5 21h7"/>'),
   cible: S('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>'),
   etincelle: S('<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>'),
 };
@@ -83,6 +84,7 @@ const etat = {
   iaErreur: null,
   iaServiceEnCours: null,
   chasse: null,
+  rafaleCellier: false,
   editionImpressions: null,
 };
 
@@ -212,14 +214,78 @@ function surCode(code, { force = false } = {}) {
   const p = etat.parCode.get(code);
   if (etat.rafale) {
     if (p) {
-      toastVerdict(p, 'Déjà noté');
-      ignorer(code, 4000);
+      if (etat.rafaleCellier) {
+        p.maison = (p.maison || 0) + 1;
+        p.majLe = maintenant();
+        persister(p).catch(() => toast('Enregistrement impossible.'));
+        etat.rafaleCompte += 1;
+        majRafale();
+        toast(`<span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span><span>${esc(nomDe(p))} : ${p.maison} à la maison</span>`, 2600);
+        ignorer(code, 5000);
+      } else {
+        toastVerdict(p, 'Déjà noté');
+        ignorer(code, 4000);
+      }
       if (etat.ecran === 'scan' && etat.cameraOk) scan.lancerLecture();
     } else ouvrirForm({ source: 'scan', code });
     return;
   }
   if (p) { ignorer(code, 2500); montrerVerdict(p.id); }
   else ouvrirForm({ source: 'scan', code });
+}
+
+// ---------- J'ouvre quoi ce soir? ----------
+async function chercherQuoiOuvrir(menu) {
+  menu = String(menu || '').trim();
+  if (!menu) { toast('Écris ton menu.'); return; }
+  const maison = etat.produits.filter(p => p.maison > 0);
+  feuille(`<h2>J'ouvre quoi ce soir?</h2><p class="petit">Pour : ${esc(menu)}</p>
+    <p class="fiche-description attente">${ico('verre')}Claude regarde tes ${maison.length} bouteille${maison.length > 1 ? 's' : ''}…</p>`, {});
+  let r;
+  try {
+    r = await ia.quoiOuvrir({
+      cle: PREF.get('cleIA', ''),
+      modele: PREF.get('modeleIA', ia.MODELE_DEFAUT),
+      menu,
+      bouteilles: maison.map(p => ({
+        nom: p.nom, producteur: p.producteur, millesime: p.millesime, categorie: CATEGORIES[p.categorie] || 'Vin',
+        verdict: VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : '', quantite: p.maison,
+        description: p.description, accords: p.accords, service: texteService(p.service),
+      })),
+    });
+  } catch (e) {
+    feuille(`<h2>J'ouvre quoi ce soir?</h2><p class="erreur-ia">${esc(e.message || e)}</p>
+      <button class="btn btn-plein" data-feuille="encore">Réessayer</button>
+      <button class="btn btn-contour" data-feuille="non">Fermer</button>`, { encore: () => chercherQuoiOuvrir(menu) });
+    return;
+  }
+  const cartes = r.choix.map((c, i) => {
+    const p = maison[c.index];
+    return `<div class="choix${i === 0 ? ' premier' : ''}">
+      <div class="choix-tete">${vignette(p)}<div><div class="rang">${i === 0 ? 'Mon choix' : 'Sinon'}</div><div class="n">${esc(nomDe(p))}</div>
+        <div class="petit">${[p.millesime, `${p.maison} à la maison`, VERDICTS[p.verdict].mot].filter(Boolean).map(esc).join(' · ')}</div></div></div>
+      <p>${esc(c.raison)}</p>
+      ${c.conseil ? `<p class="petit">${esc(c.conseil)}</p>` : ''}
+      <div class="rangee"><button class="btn btn-plein" data-feuille="ouvrir" data-id="${esc(p.id)}">J'ouvre celle-là</button><button class="btn btn-contour" data-feuille="fiche" data-id="${esc(p.id)}">Fiche</button></div>
+    </div>`;
+  }).join('');
+  const rien = r.aucun ? `<p><b>Rien de vraiment bon à la maison pour ce menu.</b> ${esc(r.suggestion)}</p>
+    <button class="btn btn-plein" data-feuille="chasse">${ico('cible')}Partir à la chasse à la SAQ</button>` : '';
+  feuille(`<h2>J'ouvre quoi ce soir?</h2><p class="petit">Pour : ${esc(menu)}</p>
+    <div class="liste-choix">${cartes}${rien}</div>
+    <button class="btn btn-contour" data-feuille="non">Fermer</button>`, {
+    ouvrir: async (v, b) => {
+      const p = etat.parId.get(b.dataset.id);
+      if (!p) return;
+      p.maison = Math.max(0, (p.maison || 0) - 1);
+      p.majLe = maintenant();
+      await persister(p);
+      toast(`Bonne soirée! Il t'en reste ${p.maison}.`, 3000);
+      if (RENDUS[etat.ecran]) RENDUS[etat.ecran]();
+    },
+    fiche: (v, b) => ouvrirFiche(b.dataset.id, etat.ecran === 'verdict' ? 'verdict' : 'carnet'),
+    chasse: () => { if (!PREF.get('cleIA', '')) return; demarrerChasse(menu); },
+  });
 }
 
 // ---------- Mode chasse ----------
@@ -348,12 +414,13 @@ function majAttache() {
 
 function majRafale() {
   $('#pastille-rafale').hidden = !etat.rafale;
+  $('#rafale-libelle').textContent = etat.rafaleCellier ? 'Cellier' : 'Rafale';
   $('#rafale-compte').textContent = etat.rafaleCompte;
   $('#btn-rafale').classList.toggle('actif', etat.rafale);
   $('#scan-message').textContent = etat.chasse
     ? `Chasse « ${etat.chasse.plat} » : scanne les bouteilles une à une`
     : etat.rafale
-      ? 'Rafale : scanne, photo, nom, verdict, et on enchaîne'
+      ? (etat.rafaleCellier ? 'Cellier : scanne chaque bouteille, +1 à la maison à chaque scan' : 'Rafale : scanne, photo, nom, verdict, et on enchaîne')
       : 'Vise le code-barres de la bouteille';
 }
 
@@ -377,7 +444,7 @@ function rendreVerdict() {
   const el = $('#verdict-contenu');
   if (!p) { el.innerHTML = ''; return; }
   const v = VERDICTS[p.verdict] || VERDICTS.correct;
-  const sous = [p.producteur, p.millesime, `noté le ${dateCourte(p.verdictLe || p.majLe)}`].filter(Boolean).map(esc).join(' · ');
+  const sous = [p.producteur, p.millesime, p.maison > 0 ? `${p.maison} à la maison` : '', `noté le ${dateCourte(p.verdictLe || p.majLe)}`].filter(Boolean).map(esc).join(' · ');
   let choix = '';
   if (p.verdict === 'a_essayer' && !etat.verdictChanger) {
     choix = `<p class="verdict-phrase" style="margin:0">Tu l'as goûté?</p><div class="verdicts compact trois">${boutonsVerdict(null, 'verdict-choisir', ['aime', 'correct', 'pas_aime'])}</div>`;
@@ -616,6 +683,7 @@ async function enregistrerForm(verdict) {
         verdict, codes: f.code ? [f.code] : [], photoId: null, vignette: null,
         creeLe: t, majLe: t, verdictLe: t, historique: [{ d: t, v: verdict }],
       };
+      if (etat.rafale && etat.rafaleCellier) p.maison = 1;
       const photos = [];
       if (f.photo) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
       await persister(p, photos);
@@ -661,6 +729,7 @@ async function lierAuProduit(id) {
   if (!(p.codes || []).includes(f.code)) p.codes = [...(p.codes || []), f.code];
   const photos = [];
   if (f.photo && !p.photoId) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
+  if (etat.rafale && etat.rafaleCellier) { p.maison = (p.maison || 0) + 1; etat.rafaleCompte += 1; }
   p.majLe = maintenant();
   await persister(p, photos);
   if (!etat.rafale) toast('Code associé à la fiche.');
@@ -687,9 +756,9 @@ function rendreCarnet() {
 
 function majFiltres() {
   const base = filtrerTexte();
-  const n = { tout: base.length };
+  const n = { tout: base.length, maison: base.filter(p => p.maison > 0).length };
   for (const v of ORDRE) n[v] = base.filter(p => p.verdict === v).length;
-  $('#filtres').innerHTML = [['tout', 'Tout'], ...ORDRE.map(v => [v, VERDICTS[v].liste])]
+  $('#filtres').innerHTML = [['tout', 'Tout'], ['maison', 'À la maison'], ...ORDRE.map(v => [v, VERDICTS[v].liste])]
     .map(([k, l]) => `<button class="filtre f-${k}${etat.filtre === k ? ' actif' : ''}" data-action="filtre" data-f="${k}">${l}<span class="n">${n[k]}</span></button>`).join('');
 }
 
@@ -700,14 +769,14 @@ function majListe() {
     return;
   }
   const liste = filtrerTexte()
-    .filter(p => etat.filtre === 'tout' || p.verdict === etat.filtre)
+    .filter(p => etat.filtre === 'tout' || (etat.filtre === 'maison' ? p.maison > 0 : p.verdict === etat.filtre))
     .sort((a, b) => (b.majLe || '').localeCompare(a.majLe || ''));
   if (!liste.length) {
     el.innerHTML = `<li class="vide">${etat.recherche ? `Rien trouvé pour « ${esc(etat.recherche)} ».` : 'Rien dans cette liste pour le moment.'}</li>`;
     return;
   }
   el.innerHTML = liste.map(p => {
-    const sous = [p.producteur, p.millesime, (p.note || '').replace(/\s+/g, ' ')].filter(Boolean).map(esc).join(' · ') || (p.codes && p.codes.length ? '' : 'Sans code-barres');
+    const sous = [p.maison > 0 ? `${p.maison} à la maison` : '', p.producteur, p.millesime, (p.note || '').replace(/\s+/g, ' ')].filter(Boolean).map(esc).join(' · ') || (p.codes && p.codes.length ? '' : 'Sans code-barres');
     return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
       <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous}</span></span>
       <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span></button></li>`;
@@ -750,6 +819,8 @@ function rendreFiche() {
     <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
     <p class="fiche-sous">${sous || '&nbsp;'}</p>
     <div class="verdicts selecteur">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
+    <div class="maison"><span class="libelle">À la maison<small>${p.maison > 0 ? 'Le « − » quand tu en ouvres une' : 'Combien tu en as dans ton cellier'}</small></span>
+      <span class="pas"><button data-action="maison-moins" aria-label="Une de moins">−</button><b>${p.maison || 0}</b><button data-action="maison-plus" aria-label="Une de plus">+</button></span></div>
     ${blocImpressions(p, brouillon)}
     ${blocDescription(p)}
     ${blocAccords(p)}
@@ -992,9 +1063,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'service_et_garde', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'service_et_garde', 'a_la_maison', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, texteService(p.service), (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, texteService(p.service), p.maison || 0, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1068,10 +1139,32 @@ const ACTIONS = {
   'cam-reessayer': async () => { afficherErreurCamera(null); scan.arreterCamera(); etat.cameraOk = null; await majCamera(); },
   'torche': async () => { const on = await scan.basculerTorche(); $('#btn-torche').classList.toggle('actif', on); },
   'rafale': () => {
-    etat.rafale = !etat.rafale;
-    if (etat.rafale) { etat.rafaleCompte = 0; toast('Rafale : on enchaîne les ajouts. Touche Rafale pour arrêter.', 3000); }
-    else toast(`Rafale terminée : ${etat.rafaleCompte} ajouté${etat.rafaleCompte > 1 ? 's' : ''}.`);
-    majRafale();
+    if (etat.rafale) {
+      const n = etat.rafaleCompte;
+      toast(etat.rafaleCellier ? `Inventaire terminé : ${n} bouteille${n > 1 ? 's' : ''} comptée${n > 1 ? 's' : ''}.` : `Rafale terminée : ${n} ajouté${n > 1 ? 's' : ''}.`);
+      etat.rafale = false;
+      etat.rafaleCellier = false;
+      majRafale();
+      return;
+    }
+    const lancer = cellier => {
+      etat.rafale = true;
+      etat.rafaleCellier = cellier;
+      etat.rafaleCompte = 0;
+      if (etat.chasse) { etat.chasse = null; majChasse(); }
+      majRafale();
+      if (etat.ecran !== 'scan') aller('scan');
+      toast(cellier ? 'Cellier : chaque scan ajoute une bouteille à la maison.' : 'Rafale : on enchaîne les ajouts.', 3000);
+    };
+    feuille(`<h2>Rafale : pour quoi faire?</h2>
+      <button class="btn btn-plein" data-feuille="carnet">${ico('rafale')}Remplir mon carnet</button>
+      <p class="petit">Scanne, photo, nom, verdict, et on enchaîne.</p>
+      <button class="btn btn-plein" data-feuille="cellier">${ico('verre')}Faire l'inventaire de mon cellier</button>
+      <p class="petit">Chaque bouteille scannée compte pour une à la maison. Deux bouteilles pareilles : scanne-la deux fois, à quelques secondes d'intervalle.</p>
+      <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+      carnet: () => lancer(false),
+      cellier: () => lancer(true),
+    });
   },
   'memoire': () => ouvrirForm({ source: etat.ecran === 'carnet' ? 'carnet' : 'memoire' }),
   'taper-code': () => {
@@ -1375,6 +1468,57 @@ const ACTIONS = {
     toast(`Ajouté à À essayer : ${esc(nomDe(p))}`);
     majChasse();
     if (!$('#feuille').hidden && $('#feuille-boite .liste-chasse')) montrerResultatsChasse();
+  },
+
+  'maison-plus': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p) return;
+    p.maison = (p.maison || 0) + 1;
+    p.majLe = maintenant();
+    await persister(p);
+    rendreFiche();
+  },
+  'maison-moins': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p || !(p.maison > 0)) return;
+    p.maison -= 1;
+    p.majLe = maintenant();
+    await persister(p);
+    rendreFiche();
+  },
+  'ouvrir-quoi': () => {
+    const cle = PREF.get('cleIA', '');
+    if (!cle) {
+      toast("Ajoute d'abord ta clé Claude dans Réglages.", 3500);
+      aller('reglages');
+      setTimeout(() => { const b = $('#r-ia'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+      return;
+    }
+    const maison = etat.produits.filter(p => p.maison > 0);
+    if (!maison.length) {
+      feuille(`<h2>J'ouvre quoi ce soir?</h2>
+        <p>Aucune bouteille n'est encore marquée « à la maison ». Fais l'inventaire de ton cellier en Rafale, ou touche le + sur la fiche de chaque bouteille.</p>
+        <button class="btn btn-plein" data-feuille="inventaire">${ico('verre')}Faire l'inventaire de mon cellier</button>
+        <button class="btn btn-contour" data-feuille="non">Plus tard</button>`, {
+        inventaire: () => { etat.rafale = true; etat.rafaleCellier = true; etat.rafaleCompte = 0; aller('scan'); majRafale(); toast('Cellier : chaque scan ajoute une bouteille à la maison.', 3000); },
+      });
+      return;
+    }
+    const menus = ['Lasagne à la viande', 'Pizza maison', 'Saumon grillé', 'Steak sur le BBQ', 'Poulet rôti', 'Raclette', 'Plateau de fromages', 'Sushis'];
+    const nb = maison.reduce((s, p) => s + p.maison, 0);
+    feuille(`<h2>J'ouvre quoi ce soir?</h2>
+      <p>Écris ton menu : Claude choisit parmi tes ${nb} bouteille${nb > 1 ? 's' : ''} à la maison.</p>
+      <input id="menu" class="champ-plat" type="text" autocomplete="off" enterkeyhint="go" maxlength="120" placeholder="Ex. lasagne à la viande classique, pas piquante">
+      <div class="suggestions-plats">${menus.map(x => `<button class="puce" data-feuille="menu" data-valeur="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <button class="btn btn-plein" data-feuille="go">${ico('verre')}Trouver ma bouteille</button>
+      <p class="petit">Environ un ou deux sous, avec ta clé. Claude reçoit la liste de tes bouteilles à la maison avec tes verdicts, sans tes impressions.</p>
+      <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+      go: v => chercherQuoiOuvrir(v.menu),
+      menu: (v, b) => chercherQuoiOuvrir(b.dataset.valeur),
+    }, { haut: true });
+    const champ = $('#menu');
+    champ.focus();
+    champ.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#feuille-boite [data-feuille="go"]').click(); } });
   },
 
   'exporter': () => exporter(),

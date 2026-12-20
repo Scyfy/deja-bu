@@ -355,3 +355,23 @@ label.declencheur { display: block; }
 .champ-plat { font: inherit; font-size: 20px; color: var(--texte); background: var(--surface-2); border: 1.5px solid var(--vin-clair); border-radius: 12px; padding: 12px 13px; width: 100%; outline: none; }
 .suggestions-plats { display: flex; flex-wrap: wrap; gap: 6px; }
 .liste-chasse { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 55vh; overflow-y: auto; }
+
+/* ---------- Cellier et « J'ouvre quoi ce soir? » ---------- */
+.btn-ouvrir { min-height: 46px; padding: 10px 14px; font-size: 16px; }
+.filtre.actif.f-maison { background: var(--vin); }
+.maison { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; padding: 10px 14px; background: var(--surface); border: 1px solid var(--ligne); border-radius: 12px; }
+.maison .libelle { font-weight: 600; }
+.maison .libelle small { display: block; font-weight: 400; color: var(--texte-pale); font-size: 13px; }
+.pas { display: flex; align-items: center; gap: 12px; }
+.pas button { width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--ligne); font-size: 22px; font-weight: 600; line-height: 1; }
+.pas b { min-width: 22px; text-align: center; font-size: 20px; }
+.choix { border: 1px solid var(--ligne); border-radius: 14px; padding: 12px; background: var(--surface-2); display: grid; gap: 8px; }
+.choix.premier { border-color: var(--aime); }
+.choix-tete { display: flex; align-items: center; gap: 12px; }
+.choix-tete img, .choix-tete .vignette-vide { width: 52px; height: 52px; border-radius: 10px; object-fit: cover; flex: none; }
+.choix-tete .rang { font-size: 12px; font-weight: 700; color: var(--aime); text-transform: uppercase; letter-spacing: .5px; }
+.choix-tete .n { font-family: var(--serif); font-size: 18px; font-weight: 650; line-height: 1.2; }
+.choix p { margin: 0; }
+.choix .rangee { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.choix .btn { min-height: 44px; font-size: 15px; padding: 8px 10px; }
+.feuille-boite .liste-choix { display: grid; gap: 10px; max-height: 60vh; overflow-y: auto; }

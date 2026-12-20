@@ -274,6 +274,50 @@ export async function chasse({ cle, modele, plat, image }) {
   };
 }
 
+// ---------- J'ouvre quoi ce soir? ----------
+const SYSTEME_OUVRIR = `Tu aides un amateur de vin québécois à choisir quelle bouteille ouvrir ce soir parmi celles qu'il a déjà à la maison.
+On te donne son menu et la liste numérotée de ses bouteilles, avec ce qu'on sait de chacune.
+Choisis la meilleure bouteille pour ce menu, plus une de rechange seulement si une deuxième convient vraiment.
+Tiens compte de la garde : préfère une bouteille à son meilleur moment ou à boire bientôt, et évite d'ouvrir trop jeune une bouteille de longue garde, sauf si c'est de loin le meilleur accord. Tiens compte aussi de son verdict : une bouteille qu'il n'a pas aimée passe en dernier.
+Si aucune bouteille ne convient vraiment, dis-le franchement et suggère en une phrase quel style de vin acheter.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"choix":[{"n":3,"raison":"...","conseil":"..."}],"aucun":false,"suggestion":""}
+« n » : le numéro de la bouteille dans la liste. « raison » : une phrase de moins de 20 mots sur l'accord avec le menu. « conseil » : une courte indication de service (carafe, température, à boire bientôt), ou "" si rien d'utile. Au plus deux choix, le meilleur en premier.
+Si aucune ne convient : "choix": [], "aucun": true, et « suggestion » rempli.
+Français du Québec. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+const coupe = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
+
+/** Choisit quoi ouvrir parmi les bouteilles de la maison. bouteilles : [{ nom, producteur, millesime, categorie, verdict, quantite, description, accords, service }]. */
+export async function quoiOuvrir({ cle, modele, menu, bouteilles }) {
+  const liste = bouteilles.map((b, i) => {
+    const morceaux = [
+      `${i + 1}. ${b.nom || 'Sans nom'}${b.producteur ? ` (${b.producteur})` : ''}${b.millesime ? `, ${b.millesime}` : ''}, ${b.categorie || 'vin'}`,
+      `ton verdict : ${b.verdict}`,
+      `quantité : ${b.quantite}`,
+      b.description ? `description : ${coupe(b.description, 220)}` : '',
+      b.accords ? `accords : ${coupe(b.accords, 200)}` : '',
+      b.service ? `service et garde : ${coupe(b.service, 200)}` : '',
+    ].filter(Boolean);
+    return morceaux.join('. ');
+  }).join('\n');
+  const texte = await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 900,
+    system: SYSTEME_OUVRIR,
+    messages: [{ role: 'user', content: `Menu : ${menu}\n\nBouteilles à la maison :\n${liste}` }],
+  });
+  const m = texte.match(/\{[\s\S]*\}/);
+  let r = null;
+  try { r = m ? JSON.parse(m[0]) : null; } catch { r = null; }
+  if (!r) throw new Error('Réponse illisible : réessaie.');
+  const choix = (Array.isArray(r.choix) ? r.choix : [])
+    .map(c => ({ index: Number(c.n) - 1, raison: sansTirets(String(c.raison || '')), conseil: sansTirets(String(c.conseil || '')) }))
+    .filter(c => Number.isInteger(c.index) && c.index >= 0 && c.index < bouteilles.length)
+    .slice(0, 2);
+  return { choix, aucun: !choix.length || !!r.aucun && !choix.length, suggestion: sansTirets(String(r.suggestion || '')) };
+}
+
 /** Vérifie que la clé fonctionne, avec une toute petite demande. */
 export async function tester(cle, modele) {
   await appeler(cle, {
