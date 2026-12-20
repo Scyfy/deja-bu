@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>
-<body data-ecran="scan">
+<body data-ecran="scan" data-onglet="carnet">
 
 <div id="camera" class="camera"><video id="video" playsinline muted autoplay></video></div>
 
@@ -46,7 +46,6 @@
     </div>
     <button class="lien-discret" data-action="taper-code">Le code ne passe pas? Le taper</button>
     <nav class="dock">
-      <button class="dock-btn" data-action="aller-carnet"><span data-icone="carnet"></span><span>Carnet</span></button>
       <button id="btn-rafale" class="dock-btn" data-action="rafale"><span data-icone="rafale"></span><span>Rafale</span></button>
       <button class="dock-btn" data-action="memoire"><span data-icone="memoire"></span><span>Mémoire</span></button>
       <button id="btn-chasse" class="dock-btn" data-action="chasse"><span data-icone="cible"></span><span>Chasse</span></button>
@@ -129,21 +128,21 @@
 <!-- CARNET -->
 <section id="ecran-carnet" class="ecran ecran-carnet">
   <header class="barre">
-    <button class="btn-texte" data-action="aller-scan"><span data-icone="camera"></span>Scanner</button>
-    <div class="barre-titre">Mon carnet</div>
+    <span class="barre-espace"></span>
+    <div class="barre-titre" id="liste-titre">Mon carnet</div>
     <button class="btn-icone" data-action="aller-reglages" aria-label="Réglages et sauvegarde"><span data-icone="reglages"></span></button>
   </header>
   <div class="carnet-outils">
-    <button class="btn btn-plein btn-large btn-ouvrir" data-action="ouvrir-quoi"><span data-icone="verre"></span>J'ouvre quoi ce soir?</button>
+    <p id="liste-resume" class="liste-resume" hidden></p>
+    <button id="btn-ouvrir-quoi" class="btn btn-plein btn-large btn-ouvrir" data-action="ouvrir-quoi"><span data-icone="verre"></span>J'ouvre quoi ce soir?</button>
     <label class="recherche"><span data-icone="recherche"></span><input id="recherche" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Chercher un nom, un producteur, une note"></label>
     <div id="filtres" class="filtres"></div>
   </div>
   <div class="carnet-defile">
     <div id="rappel-sauvegarde"></div>
     <ul id="liste" class="liste"></ul>
-    <button class="btn btn-contour btn-large" data-action="memoire"><span data-icone="memoire"></span>Ajouter un produit de mémoire</button>
+    <div id="liste-bas" class="liste-bas"></div>
   </div>
-  <button class="fab" data-action="aller-scan" aria-label="Scanner"><span data-icone="camera"></span></button>
 </section>
 
 <!-- FICHE -->
@@ -167,6 +166,13 @@
   <div id="reglages-contenu" class="reglages-defile"></div>
   <input id="input-import" type="file" accept="application/json,.json" hidden>
 </section>
+
+<nav id="onglets" class="onglets" aria-label="Navigation">
+  <button class="onglet o-scan" data-action="onglet" data-o="scan"><span data-icone="camera"></span><span>Scanner</span></button>
+  <button class="onglet o-carnet" data-action="onglet" data-o="carnet"><span data-icone="carnet"></span><span>Carnet</span></button>
+  <button class="onglet o-cellier" data-action="onglet" data-o="cellier"><span data-icone="verre"></span><span>Cellier</span></button>
+  <button class="onglet o-trouver" data-action="onglet" data-o="trouver"><span data-icone="cible"></span><span>À trouver</span></button>
+</nav>
 
 <div id="feuille" class="feuille" hidden><div class="feuille-boite" id="feuille-boite"></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

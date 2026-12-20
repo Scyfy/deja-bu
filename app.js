@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -13,7 +13,8 @@ const VERDICTS = {
   pas_aime:  { mot: 'Pas aimé',  liste: 'Pas aimés', phrase: "Tu ne l'as pas aimé. Remets-le sur la tablette." },
   a_essayer: { mot: 'À essayer', liste: 'À essayer', phrase: "Tu voulais l'essayer. C'est le moment?" },
 };
-const ORDRE = ['aime', 'correct', 'pas_aime', 'a_essayer'];
+const ORDRE = ['aime', 'correct', 'pas_aime'];
+const ONGLETS = { carnet: 'Carnet', cellier: 'Cellier', trouver: 'À trouver' };
 const CATEGORIES = { vin: 'Vin', biere: 'Bière', cidre: 'Cidre', autre: 'Autre' };
 
 const S = (d, plein) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="${plein ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -57,6 +58,35 @@ const PREF = {
 const estInstallee = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
 const estIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+// ---------- Où vit une bouteille ----------
+// Carnet : goûtée (un verdict). Cellier : il en reste à la maison. À trouver : une envie, jamais une bouteille qu'on a.
+// Le verdict dit seulement ce que tu en as pensé; il ne range rien.
+const goutee = p => !!(p && ORDRE.includes(p.verdict));
+const aMaison = p => (p.maison || 0) > 0;
+const aTrouver = p => !!p.envie && !aMaison(p);
+const dansCarnet = p => goutee(p) || (!aMaison(p) && !p.envie);
+function etiquette(p) {
+  if (goutee(p)) return { cls: p.verdict, mot: VERDICTS[p.verdict].mot };
+  if (aMaison(p)) return { cls: 'jamais', mot: 'Pas goûtée' };
+  if (p.envie) return { cls: 'a_essayer', mot: 'À trouver' };
+  return { cls: 'jamais', mot: 'Sans verdict' };
+}
+const pastille = p => { const e = etiquette(p); return `<span class="pastille ${e.cls}">${esc(e.mot)}</span>`; };
+const bouteilles = n => `${n} bouteille${n > 1 ? 's' : ''}`;
+
+// Les « À essayer » d'avant la v0.7 : au cellier s'il y en a à la maison, sinon dans À trouver.
+function migrer(liste) {
+  const changes = [];
+  for (const p of liste) {
+    let ch = false;
+    if (p.verdict === 'a_essayer') { p.verdict = null; if (!aMaison(p)) p.envie = true; ch = true; }
+    else if (p.verdict && !ORDRE.includes(p.verdict)) { p.verdict = null; ch = true; }
+    if (p.envie && aMaison(p)) { p.envie = false; ch = true; }
+    if (ch) changes.push(p);
+  }
+  return changes;
+}
+
 // ---------- État ----------
 const etat = {
   ecran: 'scan',
@@ -86,6 +116,7 @@ const etat = {
   chasse: null,
   rafaleCellier: false,
   editionImpressions: null,
+  onglet: 'carnet',
 };
 
 function indexer() {
@@ -105,7 +136,7 @@ async function photoPourBd(id, blob) {
 }
 
 function changerVerdict(p, v) {
-  if (!VERDICTS[v] || p.verdict === v) return false;
+  if (!ORDRE.includes(v) || p.verdict === v) return false;
   const t = maintenant();
   p.verdict = v;
   p.verdictLe = t;
@@ -114,12 +145,66 @@ function changerVerdict(p, v) {
   return true;
 }
 
+function retirerVerdict(p) {
+  if (!p.verdict) return false;
+  p.verdict = null;
+  p.verdictLe = null;
+  p.majLe = maintenant();
+  return true;
+}
+
+function ajouterMaison(p, n = 1) {
+  p.maison = Math.max(0, (p.maison || 0) + n);
+  if (p.maison > 0) p.envie = false;
+  p.majLe = maintenant();
+}
+
+function rafraichir() { if (RENDUS[etat.ecran]) RENDUS[etat.ecran](); }
+
+// « J'en ouvre une » : une de moins au cellier; si elle n'a jamais été goûtée, on demande le verdict.
+async function ouvrirUne(p) {
+  if (!p || !aMaison(p)) return;
+  ajouterMaison(p, -1);
+  await persister(p);
+  const reste = p.maison ? `Il t'en reste ${p.maison}.` : "C'était la dernière.";
+  rafraichir();
+  if (goutee(p)) { toast(`Santé! ${reste}`, 3000); return; }
+  feuille(`<h2>Santé!</h2><p>${esc(nomDe(p))} : ${reste}</p>
+    <p>Une fois goûtée, ton verdict?</p>
+    <div class="verdicts trois">${ORDRE.map(v => `<button class="btn-verdict ${v}" data-feuille="v" data-verdict="${v}">${ico(v)}<span>${VERDICTS[v].mot}</span></button>`).join('')}</div>
+    <button class="btn btn-contour" data-feuille="non">Plus tard</button>
+    <p class="petit">Plus tard : rescanne la bouteille, ou ouvre sa fiche.</p>`, {
+    v: async (val, b) => {
+      if (changerVerdict(p, b.dataset.verdict)) await persister(p);
+      toast(`${pastille(p)}<span>Noté au carnet : ${esc(nomDe(p))}</span>`, 2600);
+      rafraichir();
+    },
+  });
+}
+
+async function rangerCourant(ou) {
+  const p = etat.parId.get(etat.courant);
+  if (!p) return;
+  if (ou === 'cellier') {
+    ajouterMaison(p, 1);
+    toast(`${esc(nomDe(p))} : ${bouteilles(p.maison)} au cellier.`);
+  } else {
+    if (aMaison(p)) { toast("Tu l'as déjà au cellier."); return; }
+    p.envie = !p.envie;
+    p.majLe = maintenant();
+    toast(p.envie ? 'Ajoutée à À trouver.' : 'Retirée de À trouver.');
+  }
+  await persister(p);
+  rafraichir();
+}
+
 // ---------- Navigation et caméra ----------
 const besoinCamera = () => etat.ecran === 'scan' || (etat.ecran === 'form' && etat.form && etat.form.etape === 'photo');
 
 function aller(ecran) {
   etat.ecran = ecran;
   document.body.dataset.ecran = ecran;
+  document.body.dataset.onglet = etat.onglet;
   const r = RENDUS[ecran];
   if (r) r();
   majCamera();
@@ -215,12 +300,11 @@ function surCode(code, { force = false } = {}) {
   if (etat.rafale) {
     if (p) {
       if (etat.rafaleCellier) {
-        p.maison = (p.maison || 0) + 1;
-        p.majLe = maintenant();
+        ajouterMaison(p, 1);
         persister(p).catch(() => toast('Enregistrement impossible.'));
         etat.rafaleCompte += 1;
         majRafale();
-        toast(`<span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span><span>${esc(nomDe(p))} : ${p.maison} à la maison</span>`, 2600);
+        toast(`${pastille(p)}<span>${esc(nomDe(p))} : ${p.maison} au cellier</span>`, 2600);
         ignorer(code, 5000);
       } else {
         toastVerdict(p, 'Déjà noté');
@@ -249,7 +333,7 @@ async function chercherQuoiOuvrir(menu) {
       menu,
       bouteilles: maison.map(p => ({
         nom: p.nom, producteur: p.producteur, millesime: p.millesime, categorie: CATEGORIES[p.categorie] || 'Vin',
-        verdict: VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : '', quantite: p.maison,
+        verdict: goutee(p) ? VERDICTS[p.verdict].mot : 'pas encore goûtée', quantite: p.maison,
         description: p.description, accords: p.accords, service: texteService(p.service),
       })),
     });
@@ -263,7 +347,7 @@ async function chercherQuoiOuvrir(menu) {
     const p = maison[c.index];
     return `<div class="choix${i === 0 ? ' premier' : ''}">
       <div class="choix-tete">${vignette(p)}<div><div class="rang">${i === 0 ? 'Mon choix' : 'Sinon'}</div><div class="n">${esc(nomDe(p))}</div>
-        <div class="petit">${[p.millesime, `${p.maison} à la maison`, VERDICTS[p.verdict].mot].filter(Boolean).map(esc).join(' · ')}</div></div></div>
+        <div class="petit">${[p.millesime, `${p.maison} au cellier`, etiquette(p).mot].filter(Boolean).map(esc).join(' · ')}</div></div></div>
       <p>${esc(c.raison)}</p>
       ${c.conseil ? `<p class="petit">${esc(c.conseil)}</p>` : ''}
       <div class="rangee"><button class="btn btn-plein" data-feuille="ouvrir" data-id="${esc(p.id)}">J'ouvre celle-là</button><button class="btn btn-contour" data-feuille="fiche" data-id="${esc(p.id)}">Fiche</button></div>
@@ -274,15 +358,7 @@ async function chercherQuoiOuvrir(menu) {
   feuille(`<h2>J'ouvre quoi ce soir?</h2><p class="petit">Pour : ${esc(menu)}</p>
     <div class="liste-choix">${cartes}${rien}</div>
     <button class="btn btn-contour" data-feuille="non">Fermer</button>`, {
-    ouvrir: async (v, b) => {
-      const p = etat.parId.get(b.dataset.id);
-      if (!p) return;
-      p.maison = Math.max(0, (p.maison || 0) - 1);
-      p.majLe = maintenant();
-      await persister(p);
-      toast(`Bonne soirée! Il t'en reste ${p.maison}.`, 3000);
-      if (RENDUS[etat.ecran]) RENDUS[etat.ecran]();
-    },
+    ouvrir: (v, b) => ouvrirUne(etat.parId.get(b.dataset.id)),
     fiche: (v, b) => ouvrirFiche(b.dataset.id, etat.ecran === 'verdict' ? 'verdict' : 'carnet'),
     chasse: () => { if (!PREF.get('cleIA', '')) return; demarrerChasse(menu); },
   });
@@ -347,10 +423,10 @@ async function evaluerChasse(r, canevas) {
 function carteChasse(r, dansFeuille) {
   const p = etat.parCode.get(r.code);
   const nom = r.nom || (p && p.nom) || (r.note === 'attente' ? `Bouteille …${r.code.slice(-4)}` : 'Vin non reconnu');
-  const verdict = p ? ` <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span>` : '';
+  const verdict = p ? ` ${pastille(p)}` : '';
   let bouton = '';
   if (r.note === 'inconnu' && !dansFeuille) bouton = `<button class="btn-mini" data-action="chasse-reessayer" data-code="${esc(r.code)}">Réessayer</button>`;
-  else if (!p && r.note !== 'attente' && r.note !== 'inconnu') bouton = `<button class="btn-mini" data-action="chasse-ajouter" data-code="${esc(r.code)}">+ À essayer</button>`;
+  else if (!p && r.note !== 'attente' && r.note !== 'inconnu') bouton = `<button class="btn-mini" data-action="chasse-ajouter" data-code="${esc(r.code)}">+ À trouver</button>`;
   const libelle = LIBELLE_CHASSE[r.note];
   return `<div class="carte-chasse ${r.note}"><span class="feu"></span><span class="t"><span class="n">${esc(nom)}</span>${verdict}<br><span class="r">${libelle ? `<b>${libelle}</b> : ` : ''}${esc(r.raison)}</span></span>${bouton}</div>`;
 }
@@ -420,7 +496,7 @@ function majRafale() {
   $('#scan-message').textContent = etat.chasse
     ? `Chasse « ${etat.chasse.plat} » : scanne les bouteilles une à une`
     : etat.rafale
-      ? (etat.rafaleCellier ? 'Cellier : scanne chaque bouteille, +1 à la maison à chaque scan' : 'Rafale : scanne, photo, nom, verdict, et on enchaîne')
+      ? (etat.rafaleCellier ? 'Cellier : scanne chaque bouteille, +1 au cellier à chaque scan' : 'Rafale : scanne, photo, nom, verdict, et on enchaîne')
       : 'Vise le code-barres de la bouteille';
 }
 
@@ -439,22 +515,30 @@ function montrerVerdict(id) {
   aller('verdict');
 }
 
+function blocRangement(p) {
+  const cellier = aMaison(p) ? `${ico('verre')}Cellier : ${p.maison} (+1)` : `${ico('verre')}Au cellier`;
+  const trouver = aMaison(p) ? '' : `<button class="btn-ranger trouver${p.envie ? ' choisi' : ''}" data-action="ranger" data-ou="trouver">${ico('cible')}${p.envie ? 'Dans À trouver' : 'À trouver'}</button>`;
+  return `<div class="rangement"${trouver ? '' : ' style="grid-template-columns:1fr"'}><button class="btn-ranger cellier" data-action="ranger" data-ou="cellier">${cellier}</button>${trouver}</div>`;
+}
+
 function rendreVerdict() {
   const p = etat.parId.get(etat.courant);
   const el = $('#verdict-contenu');
   if (!p) { el.innerHTML = ''; return; }
-  const v = VERDICTS[p.verdict] || VERDICTS.correct;
-  const sous = [p.producteur, p.millesime, p.maison > 0 ? `${p.maison} à la maison` : '', `noté le ${dateCourte(p.verdictLe || p.majLe)}`].filter(Boolean).map(esc).join(' · ');
+  const g = goutee(p);
+  const v = g ? VERDICTS[p.verdict] : {
+    mot: aTrouver(p) ? 'À trouver' : 'Pas encore goûtée',
+    phrase: aMaison(p) ? `Tu en as ${bouteilles(p.maison)} au cellier.` : aTrouver(p) ? "Elle est sur ta liste. C'est le moment?" : 'Pas encore de verdict.',
+  };
+  const icone = g ? p.verdict : aTrouver(p) ? 'cible' : 'verre';
+  const sous = [p.producteur, p.millesime, g && aMaison(p) ? `${p.maison} au cellier` : '', g ? `noté le ${dateCourte(p.verdictLe || p.majLe)}` : ''].filter(Boolean).map(esc).join(' · ');
   let choix = '';
-  if (p.verdict === 'a_essayer' && !etat.verdictChanger) {
-    choix = `<p class="verdict-phrase" style="margin:0">Tu l'as goûté?</p><div class="verdicts compact trois">${boutonsVerdict(null, 'verdict-choisir', ['aime', 'correct', 'pas_aime'])}</div>`;
-  } else if (etat.verdictChanger) {
-    choix = `<div class="verdicts compact selecteur">${boutonsVerdict(p.verdict, 'verdict-choisir')}</div>`;
-  }
-  el.className = 'verdict-contenu v-fond-' + p.verdict;
+  if (!g) choix = `<p class="verdict-phrase" style="margin:0">Tu l'as goûtée?</p><div class="verdicts compact trois">${boutonsVerdict(null, 'verdict-choisir')}</div>`;
+  else if (etat.verdictChanger) choix = `<div class="verdicts compact selecteur trois">${boutonsVerdict(p.verdict, 'verdict-choisir')}</div>`;
+  el.className = 'verdict-contenu v-fond-' + (g ? p.verdict : 'jamais');
   el.innerHTML = `
     <div class="verdict-haut">
-      <div class="verdict-ico">${ico(p.verdict)}</div>
+      <div class="verdict-ico">${ico(icone)}</div>
       <div class="verdict-mot">${v.mot}</div>
       <p class="verdict-phrase">${v.phrase}</p>
       <div class="verdict-produit">${vignette(p)}
@@ -463,9 +547,10 @@ function rendreVerdict() {
     </div>
     <div class="verdict-bas">
       ${choix}
+      ${blocRangement(p)}
       <div class="rangee">
-        <button class="btn btn-contour" data-action="verdict-changer">${etat.verdictChanger ? 'Garder' : 'Changer'}</button>
-        <button class="btn btn-contour" data-action="ouvrir-fiche" data-id="${esc(p.id)}">Fiche</button>
+        ${g ? `<button class="btn btn-contour" data-action="verdict-changer">${etat.verdictChanger ? 'Garder' : 'Changer'}</button>` : ''}
+        <button class="btn btn-contour" data-action="ouvrir-fiche" data-id="${esc(p.id)}"${g ? '' : ' style="grid-column:1/-1"'}>Fiche</button>
       </div>
       <button class="btn btn-scanner" data-action="aller-scan">${ico('camera')}Scanner un autre</button>
     </div>`;
@@ -516,7 +601,7 @@ function remplirForm() {
   $('#f-nom').closest('.champ').classList.remove('erreur');
   $('#form-plus').open = f.mode === 'modifier';
   $('#btn-form-enregistrer').hidden = f.mode !== 'modifier';
-  $('#form-indice').textContent = f.mode === 'modifier' ? 'Choisis le verdict, puis Enregistrer.' : "Un tap sur ton verdict et c'est noté.";
+  $('#form-indice').textContent = f.mode === 'modifier' ? 'Touche ton verdict (encore une fois pour l\'enlever), puis Enregistrer.' : 'Goûtée? Ton verdict. Sinon, range-la.';
   $('#form-code').textContent = f.code ? `Code ${f.code}` : f.mode === 'creer' ? 'Sans code-barres (de mémoire)' : '';
   $('#form-photo-code').textContent = f.code ? `Code ${f.code}` : '';
   majBoutonsForm();
@@ -547,8 +632,15 @@ function majPhotoEtape() {
 function majBoutonsForm() {
   const f = etat.form;
   const el = $('#form-verdicts');
-  el.className = 'verdicts' + (f.mode === 'modifier' ? ' selecteur' : '');
-  el.innerHTML = boutonsVerdict(f.mode === 'modifier' ? f.verdict : null, 'form-verdict');
+  el.className = '';
+  if (f.mode === 'modifier') {
+    el.innerHTML = `<div class="verdicts trois selecteur">${boutonsVerdict(f.verdict, 'form-verdict')}</div>`;
+    return;
+  }
+  const cellier = etat.rafale && etat.rafaleCellier;
+  el.innerHTML = `<div class="verdicts trois">${boutonsVerdict(null, 'form-verdict')}</div>
+    <div class="rangement"><button class="btn-ranger cellier${cellier ? ' choisi' : ''}" data-action="form-ranger" data-ou="cellier">${ico('verre')}Au cellier</button>${cellier ? '' : `<button class="btn-ranger trouver" data-action="form-ranger" data-ou="trouver">${ico('cible')}À trouver</button>`}</div>`;
+  if (cellier) el.querySelector('.rangement').style.gridTemplateColumns = '1fr';
 }
 
 function majVignetteForm() {
@@ -666,12 +758,13 @@ function erreurNom() {
   toast('Donne-lui un nom (ou une photo) avant le verdict.');
 }
 
-async function enregistrerForm(verdict) {
+async function enregistrerForm(verdict, ou = null) {
   const f = etat.form;
   if (!f || f.occupe) return;
   lireChamps();
   if (!f.nom && !f.vignette) { erreurNom(); return; }
-  if (!VERDICTS[verdict]) { toast('Choisis un verdict.'); return; }
+  if (!ORDRE.includes(verdict)) verdict = null;
+  if (f.mode === 'creer' && !verdict && !ou) { toast('Choisis un verdict, ou range-la.'); return; }
   f.occupe = true;
   try {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -681,9 +774,10 @@ async function enregistrerForm(verdict) {
         id: uid(), nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie,
         description: f.description, descriptionIA: false, accords: f.accords,
         verdict, codes: f.code ? [f.code] : [], photoId: null, vignette: null,
-        creeLe: t, majLe: t, verdictLe: t, historique: [{ d: t, v: verdict }],
+        creeLe: t, majLe: t, verdictLe: verdict ? t : null, historique: verdict ? [{ d: t, v: verdict }] : [],
       };
-      if (etat.rafale && etat.rafaleCellier) p.maison = 1;
+      if (ou === 'cellier' || (etat.rafale && etat.rafaleCellier)) p.maison = 1;
+      else if (ou === 'trouver') p.envie = true;
       const photos = [];
       if (f.photo) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
       await persister(p, photos);
@@ -695,7 +789,7 @@ async function enregistrerForm(verdict) {
       if (!p) { etat.form = null; aller('carnet'); return; }
       if ((p.description || '') !== f.description) p.descriptionIA = false;
       Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, accords: f.accords, categorie: f.categorie, majLe: t });
-      changerVerdict(p, verdict);
+      if (verdict) changerVerdict(p, verdict); else retirerVerdict(p);
       const photos = [];
       if (f.photo) { p.photoId = p.photoId || p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
       await persister(p, photos);
@@ -729,7 +823,7 @@ async function lierAuProduit(id) {
   if (!(p.codes || []).includes(f.code)) p.codes = [...(p.codes || []), f.code];
   const photos = [];
   if (f.photo && !p.photoId) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
-  if (etat.rafale && etat.rafaleCellier) { p.maison = (p.maison || 0) + 1; etat.rafaleCompte += 1; }
+  if (etat.rafale && etat.rafaleCellier) { ajouterMaison(p, 1); etat.rafaleCompte += 1; }
   p.majLe = maintenant();
   await persister(p, photos);
   if (!etat.rafale) toast('Code associé à la fiche.');
@@ -747,39 +841,86 @@ function filtrerTexte() {
   return mots.length ? etat.produits.filter(p => { const t = texteRecherche(p); return mots.every(m => t.includes(m)); }) : etat.produits;
 }
 
+const DANS_ONGLET = { carnet: dansCarnet, cellier: aMaison, trouver: aTrouver };
+const PLACEHOLDERS = { carnet: 'Chercher dans ce que tu as goûté', cellier: 'Chercher une bouteille à la maison', trouver: 'Chercher dans ta liste' };
+
 function rendreCarnet() {
+  const o = etat.onglet;
+  document.body.dataset.onglet = o;
+  $('#liste-titre').textContent = o === 'carnet' ? 'Mon carnet' : o === 'cellier' ? 'Mon cellier' : 'À trouver';
+  $('#btn-ouvrir-quoi').hidden = o !== 'cellier';
+  $('#recherche').placeholder = PLACEHOLDERS[o];
   $('#recherche').value = etat.recherche;
+  const tous = etat.produits.filter(DANS_ONGLET[o]);
+  const resume = $('#liste-resume');
+  if (o === 'cellier') resume.textContent = tous.length ? `${bouteilles(tous.reduce((s, p) => s + p.maison, 0))}, ${tous.length} vin${tous.length > 1 ? 's' : ''} différent${tous.length > 1 ? 's' : ''}.` : '';
+  else if (o === 'trouver') resume.textContent = tous.length ? `${tous.length} vin${tous.length > 1 ? 's' : ''} sur ta liste pour la SAQ.` : '';
+  else resume.textContent = '';
+  resume.hidden = !resume.textContent;
+  $('#liste-bas').innerHTML = o === 'cellier'
+    ? `<button class="btn btn-contour btn-large" data-action="inventaire">${ico('rafale')}Faire l'inventaire en Rafale</button>`
+    : `<button class="btn btn-contour btn-large" data-action="memoire">${ico('memoire')}Ajouter un vin de mémoire</button>`;
   majFiltres();
   majListe();
   majRappel();
 }
 
 function majFiltres() {
-  const base = filtrerTexte();
-  const n = { tout: base.length, maison: base.filter(p => p.maison > 0).length };
+  const el = $('#filtres');
+  if (etat.onglet !== 'carnet') { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  const base = filtrerTexte().filter(dansCarnet);
+  const n = { tout: base.length, sans: base.filter(p => !goutee(p)).length };
   for (const v of ORDRE) n[v] = base.filter(p => p.verdict === v).length;
-  $('#filtres').innerHTML = [['tout', 'Tout'], ['maison', 'À la maison'], ...ORDRE.map(v => [v, VERDICTS[v].liste])]
-    .map(([k, l]) => `<button class="filtre f-${k}${etat.filtre === k ? ' actif' : ''}" data-action="filtre" data-f="${k}">${l}<span class="n">${n[k]}</span></button>`).join('');
+  const choix = [['tout', 'Tout'], ...ORDRE.map(v => [v, VERDICTS[v].liste])];
+  if (n.sans) choix.push(['sans', 'Sans verdict']);
+  if (!choix.some(([k]) => k === etat.filtre)) etat.filtre = 'tout';
+  el.innerHTML = choix.map(([k, l]) => `<button class="filtre f-${k}${etat.filtre === k ? ' actif' : ''}" data-action="filtre" data-f="${k}">${l}<span class="n">${n[k]}</span></button>`).join('');
 }
+
+function ligneListe(p, sous, avecPastille = true) {
+  return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
+      <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous.filter(Boolean).map(esc).join(' · ')}</span></span>
+      ${avecPastille ? pastille(p) : ''}</button></li>`;
+}
+
+const VIDES = {
+  carnet: ['Ton carnet est vide', 'Scanne une bouteille que tu as goûtée et donne ton verdict.'],
+  cellier: ['Ton cellier est vide', "Fais l'inventaire en Rafale : chaque bouteille scannée compte pour une à la maison."],
+  trouver: ['Rien à trouver pour le moment', 'Un vin te fait envie? Scanne-le et touche « À trouver », ou ajoute-le de mémoire.'],
+};
 
 function majListe() {
   const el = $('#liste');
-  if (!etat.produits.length) {
-    el.innerHTML = `<li class="vide"><h3>Ton carnet est vide</h3>Scanne une bouteille, ou active la Rafale pour entrer ton cellier d'un coup.</li>`;
-    return;
-  }
-  const liste = filtrerTexte()
-    .filter(p => etat.filtre === 'tout' || (etat.filtre === 'maison' ? p.maison > 0 : p.verdict === etat.filtre))
-    .sort((a, b) => (b.majLe || '').localeCompare(a.majLe || ''));
+  const o = etat.onglet;
+  const tous = etat.produits.filter(DANS_ONGLET[o]);
+  if (!tous.length) { el.innerHTML = `<li class="vide"><h3>${VIDES[o][0]}</h3>${VIDES[o][1]}</li>`; return; }
+  let liste = filtrerTexte().filter(DANS_ONGLET[o]);
+  if (o === 'carnet' && etat.filtre !== 'tout') liste = liste.filter(p => (etat.filtre === 'sans' ? !goutee(p) : p.verdict === etat.filtre));
   if (!liste.length) {
     el.innerHTML = `<li class="vide">${etat.recherche ? `Rien trouvé pour « ${esc(etat.recherche)} ».` : 'Rien dans cette liste pour le moment.'}</li>`;
     return;
   }
-  el.innerHTML = liste.map(p => {
-    const sous = [p.maison > 0 ? `${p.maison} à la maison` : '', p.producteur, p.millesime, (p.note || '').replace(/\s+/g, ' ')].filter(Boolean).map(esc).join(' · ') || (p.codes && p.codes.length ? '' : 'Sans code-barres');
-    return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
-      <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous}</span></span>
-      <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span></button></li>`;
+  const recents = (a, b) => (b.majLe || '').localeCompare(a.majLe || '');
+  const note = p => (p.note || '').replace(/\s+/g, ' ');
+  if (o === 'cellier') {
+    const parNom = (a, b) => norm(nomDe(a)).localeCompare(norm(nomDe(b)));
+    const groupe = (titre, ps) => ps.length
+      ? `<li class="groupe">${titre}<span class="n">${ps.reduce((s, p) => s + p.maison, 0)}</span></li>` + ps.sort(parNom).map(p => ligneListe(p, [bouteilles(p.maison), p.producteur, p.millesime], goutee(p))).join('')
+      : '';
+    el.innerHTML = groupe('Jamais goûtées', liste.filter(p => !goutee(p))) + groupe('Déjà goûtées', liste.filter(goutee));
+    return;
+  }
+  if (o === 'trouver') {
+    el.innerHTML = liste.sort(recents).map(p => {
+      const sous = [p.producteur, p.millesime, note(p)];
+      return ligneListe(p, sous.some(Boolean) ? sous : [`Ajouté le ${dateCourte(p.creeLe)}`], goutee(p));
+    }).join('');
+    return;
+  }
+  el.innerHTML = liste.sort(recents).map(p => {
+    const sous = [aMaison(p) ? `${p.maison} au cellier` : '', p.producteur, p.millesime, note(p)];
+    return ligneListe(p, sous.some(Boolean) ? sous : [p.codes && p.codes.length ? '' : 'Sans code-barres']);
   }).join('');
 }
 
@@ -809,7 +950,7 @@ function rendreFiche() {
   const el = $('#fiche-contenu');
   const zone = $('#fiche-impressions');
   const brouillon = zone ? zone.value : null;
-  $('#fiche-retour-texte').textContent = etat.retourFiche === 'verdict' ? 'Verdict' : 'Carnet';
+  $('#fiche-retour-texte').textContent = etat.retourFiche === 'verdict' ? 'Verdict' : ONGLETS[etat.onglet];
   if (!p) { el.innerHTML = ''; return; }
   const sous = [p.producteur, p.millesime, CATEGORIES[p.categorie]].filter(Boolean).map(esc).join(' · ');
   const hist = [...(p.historique || [])].reverse().map(h => `<li>${VERDICTS[h.v] ? VERDICTS[h.v].mot : esc(h.v)} · ${dateCourte(h.d)}</li>`).join('');
@@ -818,9 +959,13 @@ function rendreFiche() {
     ${p.photoId ? '<div class="photo-actions-fiche"><label for="input-photo-fiche" class="btn-texte">Changer la photo</label></div>' : ''}
     <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
     <p class="fiche-sous">${sous || '&nbsp;'}</p>
-    <div class="verdicts selecteur">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
-    <div class="maison"><span class="libelle">À la maison<small>${p.maison > 0 ? 'Le « − » quand tu en ouvres une' : 'Combien tu en as dans ton cellier'}</small></span>
+    ${goutee(p) ? '' : '<p class="etiquette-statut">Pas encore goûtée. Ton verdict, une fois goûtée :</p>'}
+    <div class="verdicts trois${goutee(p) ? ' selecteur' : ''}">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
+    ${goutee(p) ? '<div class="rangee-petite" style="margin:8px 0 4px"><button class="btn-texte" data-action="fiche-sans-verdict">Pas encore goûtée? Retirer le verdict</button></div>' : ''}
+    <div class="maison"><span class="libelle">Au cellier<small>${aMaison(p) ? 'Le « − » et le « + » pour corriger le compte' : 'Combien tu en as à la maison'}</small></span>
       <span class="pas"><button data-action="maison-moins" aria-label="Une de moins">−</button><b>${p.maison || 0}</b><button data-action="maison-plus" aria-label="Une de plus">+</button></span></div>
+    ${aMaison(p) ? `<button class="btn btn-plein btn-large" data-action="fiche-ouvrir-une">${ico('verre')}J'en ouvre une</button>`
+      : `<button class="btn btn-contour btn-large envie${p.envie ? ' actif' : ''}" data-action="ranger" data-ou="trouver">${ico('cible')}${p.envie ? 'Sur ma liste À trouver (retirer)' : 'Ajouter à À trouver'}</button>`}
     ${blocImpressions(p, brouillon)}
     ${blocDescription(p)}
     ${blocAccords(p)}
@@ -831,7 +976,7 @@ function rendreFiche() {
       <p class="petit" style="margin:6px 0 0">Un même vin peut changer de code d'un millésime à l'autre. Touche un code pour le retirer.</p>
     </div>
     <div class="section"><h3>Historique</h3><ul class="historique">${hist}</ul><p class="petit">Ajouté le ${dateCourte(p.creeLe)}</p></div>
-    <div class="section"><button class="btn btn-contour btn-large btn-danger" data-action="fiche-supprimer">${ico('poubelle')}Supprimer du carnet</button></div>`;
+    <div class="section"><button class="btn btn-contour btn-large btn-danger" data-action="fiche-supprimer">${ico('poubelle')}Supprimer de Déjà bu</button></div>`;
   if (etat.urlPhoto) { URL.revokeObjectURL(etat.urlPhoto); etat.urlPhoto = null; }
   if (p.photoId) {
     bd.lirePhoto(p.photoId).then(ph => {
@@ -1063,9 +1208,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'service_et_garde', 'a_la_maison', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, VERDICTS[p.verdict] ? VERDICTS[p.verdict].mot : p.verdict, p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, texteService(p.service), p.maison || 0, (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1078,7 +1223,8 @@ async function importer(fichier) {
   let ajoutes = 0, majs = 0;
   const aEcrire = [], photos = [];
   for (const p of data.produits) {
-    if (!p || !p.id || !VERDICTS[p.verdict]) continue;
+    if (!p || !p.id) continue;
+    migrer([p]);
     const ex = etat.parId.get(p.id);
     if (ex && (ex.majLe || '') >= (p.majLe || '')) continue;
     if (ex) majs += 1; else ajoutes += 1;
@@ -1093,6 +1239,8 @@ async function importer(fichier) {
   if (!confirm(`Importer ${ajoutes} nouveau${ajoutes > 1 ? 'x' : ''} produit${ajoutes > 1 ? 's' : ''} et en mettre à jour ${majs}?`)) return;
   await bd.enregistrer(aEcrire, photos);
   etat.produits = await bd.toutLesProduits();
+  const changes = migrer(etat.produits);
+  if (changes.length) await bd.enregistrer(changes, []);
   indexer();
   toast(`Import terminé : ${ajoutes} ajouté${ajoutes > 1 ? 's' : ''}, ${majs} mis à jour.`, 3500);
   if (RENDUS[etat.ecran]) RENDUS[etat.ecran]();
@@ -1127,13 +1275,33 @@ function toast(html, ms = 2400) {
 }
 
 function toastVerdict(p, prefixe) {
-  toast(`<span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span><span>${esc(prefixe)} : ${esc(nomDe(p))}</span>`, 2600);
+  toast(`${pastille(p)}<span>${esc(prefixe)} : ${esc(nomDe(p))}</span>`, 2600);
+}
+
+function lancerInventaire() {
+  etat.rafale = true;
+  etat.rafaleCellier = true;
+  etat.rafaleCompte = 0;
+  if (etat.chasse) { etat.chasse = null; majChasse(); }
+  majRafale();
+  aller('scan');
+  toast('Cellier : chaque scan ajoute une bouteille au cellier.', 3000);
 }
 
 // ---------- Actions ----------
 const ACTIONS = {
   'aller-scan': () => { if (etat.dernierCode) ignorer(etat.dernierCode, 2500); aller('scan'); },
   'aller-carnet': () => aller('carnet'),
+  'onglet': el => {
+    const o = el.dataset.o;
+    if (o === 'scan') { if (etat.dernierCode) ignorer(etat.dernierCode, 2500); aller('scan'); return; }
+    if (etat.onglet !== o) { etat.onglet = o; etat.filtre = 'tout'; etat.recherche = ''; }
+    aller('carnet');
+    const d = $('.carnet-defile');
+    if (d) d.scrollTop = 0;
+  },
+  'ranger': el => rangerCourant(el.dataset.ou),
+  'inventaire': () => lancerInventaire(),
   'aller-reglages': () => aller('reglages'),
   'fermer-banniere': () => { $('#banniere-installer').hidden = true; sessionStorage.setItem('banniere', '1'); },
   'cam-reessayer': async () => { afficherErreurCamera(null); scan.arreterCamera(); etat.cameraOk = null; await majCamera(); },
@@ -1148,19 +1316,20 @@ const ACTIONS = {
       return;
     }
     const lancer = cellier => {
+      etat.attacheA = null;
       etat.rafale = true;
       etat.rafaleCellier = cellier;
       etat.rafaleCompte = 0;
       if (etat.chasse) { etat.chasse = null; majChasse(); }
       majRafale();
       if (etat.ecran !== 'scan') aller('scan');
-      toast(cellier ? 'Cellier : chaque scan ajoute une bouteille à la maison.' : 'Rafale : on enchaîne les ajouts.', 3000);
+      toast(cellier ? 'Cellier : chaque scan ajoute une bouteille au cellier.' : 'Rafale : on enchaîne les ajouts.', 3000);
     };
     feuille(`<h2>Rafale : pour quoi faire?</h2>
       <button class="btn btn-plein" data-feuille="carnet">${ico('rafale')}Remplir mon carnet</button>
       <p class="petit">Scanne, photo, nom, verdict, et on enchaîne.</p>
       <button class="btn btn-plein" data-feuille="cellier">${ico('verre')}Faire l'inventaire de mon cellier</button>
-      <p class="petit">Chaque bouteille scannée compte pour une à la maison. Deux bouteilles pareilles : scanne-la deux fois, à quelques secondes d'intervalle.</p>
+      <p class="petit">Chaque bouteille scannée compte pour une au cellier. Deux bouteilles pareilles : scanne-la deux fois, à quelques secondes d'intervalle.</p>
       <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
       carnet: () => lancer(false),
       cellier: () => lancer(true),
@@ -1213,10 +1382,11 @@ const ACTIONS = {
   'form-verdict': async el => {
     const f = etat.form;
     if (!f) return;
-    if (f.mode === 'modifier') { f.verdict = el.dataset.verdict; majBoutonsForm(); return; }
+    if (f.mode === 'modifier') { f.verdict = f.verdict === el.dataset.verdict ? null : el.dataset.verdict; majBoutonsForm(); return; }
     await enregistrerForm(el.dataset.verdict);
   },
   'form-enregistrer': async () => { if (etat.form) await enregistrerForm(etat.form.verdict); },
+  'form-ranger': async el => { if (etat.form && etat.form.mode === 'creer') await enregistrerForm(null, el.dataset.ou); },
   'form-lien': async el => lierAuProduit(el.dataset.id),
   'puce': el => {
     const f = etat.form;
@@ -1237,6 +1407,11 @@ const ACTIONS = {
     const p = etat.parId.get(etat.courant);
     if (p && changerVerdict(p, el.dataset.verdict)) { await persister(p); rendreFiche(); }
   },
+  'fiche-sans-verdict': async () => {
+    const p = etat.parId.get(etat.courant);
+    if (p && retirerVerdict(p)) { await persister(p); rendreFiche(); }
+  },
+  'fiche-ouvrir-une': () => ouvrirUne(etat.parId.get(etat.courant)),
   'fiche-ajouter-code': () => { etat.attacheA = etat.courant; aller('scan'); },
   'fiche-retirer-code': async el => {
     const p = etat.parId.get(etat.courant);
@@ -1249,11 +1424,11 @@ const ACTIONS = {
   },
   'fiche-supprimer': async () => {
     const p = etat.parId.get(etat.courant);
-    if (!p || !confirm(`Supprimer « ${nomDe(p)} » de ton carnet? C'est définitif.`)) return;
+    if (!p || !confirm(`Supprimer « ${nomDe(p)} » de Déjà bu (carnet, cellier et liste)? C'est définitif.`)) return;
     await bd.supprimer(p);
     etat.produits = etat.produits.filter(x => x.id !== p.id);
     indexer();
-    toast('Supprimé du carnet.');
+    toast('Supprimé.');
     aller('carnet');
   },
 
@@ -1451,8 +1626,8 @@ const ACTIONS = {
     const t = maintenant();
     const p = {
       id: uid(), nom: r.nom || '', producteur: '', millesime: '', note: `Repéré pour : ${ch.plat}`, categorie: 'vin',
-      description: '', descriptionIA: false, accords: '', verdict: 'a_essayer', codes: [r.code], photoId: null, vignette: null,
-      creeLe: t, majLe: t, verdictLe: t, historique: [{ d: t, v: 'a_essayer' }],
+      description: '', descriptionIA: false, accords: '', verdict: null, envie: true, codes: [r.code], photoId: null, vignette: null,
+      creeLe: t, majLe: t, verdictLe: null, historique: [],
     };
     const photos = [];
     if (r.b64) {
@@ -1465,7 +1640,7 @@ const ACTIONS = {
       } catch { /* sans photo */ }
     }
     await persister(p, photos);
-    toast(`Ajouté à À essayer : ${esc(nomDe(p))}`);
+    toast(`Ajouté à À trouver : ${esc(nomDe(p))}`);
     majChasse();
     if (!$('#feuille').hidden && $('#feuille-boite .liste-chasse')) montrerResultatsChasse();
   },
@@ -1473,16 +1648,14 @@ const ACTIONS = {
   'maison-plus': async () => {
     const p = etat.parId.get(etat.courant);
     if (!p) return;
-    p.maison = (p.maison || 0) + 1;
-    p.majLe = maintenant();
+    ajouterMaison(p, 1);
     await persister(p);
     rendreFiche();
   },
   'maison-moins': async () => {
     const p = etat.parId.get(etat.courant);
     if (!p || !(p.maison > 0)) return;
-    p.maison -= 1;
-    p.majLe = maintenant();
+    ajouterMaison(p, -1);
     await persister(p);
     rendreFiche();
   },
@@ -1497,21 +1670,21 @@ const ACTIONS = {
     const maison = etat.produits.filter(p => p.maison > 0);
     if (!maison.length) {
       feuille(`<h2>J'ouvre quoi ce soir?</h2>
-        <p>Aucune bouteille n'est encore marquée « à la maison ». Fais l'inventaire de ton cellier en Rafale, ou touche le + sur la fiche de chaque bouteille.</p>
+        <p>Ton cellier est vide. Fais l'inventaire en Rafale, ou touche « Au cellier » quand tu scannes une bouteille.</p>
         <button class="btn btn-plein" data-feuille="inventaire">${ico('verre')}Faire l'inventaire de mon cellier</button>
         <button class="btn btn-contour" data-feuille="non">Plus tard</button>`, {
-        inventaire: () => { etat.rafale = true; etat.rafaleCellier = true; etat.rafaleCompte = 0; aller('scan'); majRafale(); toast('Cellier : chaque scan ajoute une bouteille à la maison.', 3000); },
+        inventaire: () => lancerInventaire(),
       });
       return;
     }
     const menus = ['Lasagne à la viande', 'Pizza maison', 'Saumon grillé', 'Steak sur le BBQ', 'Poulet rôti', 'Raclette', 'Plateau de fromages', 'Sushis'];
     const nb = maison.reduce((s, p) => s + p.maison, 0);
     feuille(`<h2>J'ouvre quoi ce soir?</h2>
-      <p>Écris ton menu : Claude choisit parmi tes ${nb} bouteille${nb > 1 ? 's' : ''} à la maison.</p>
+      <p>Écris ton menu : Claude choisit parmi tes ${bouteilles(nb)} au cellier.</p>
       <input id="menu" class="champ-plat" type="text" autocomplete="off" enterkeyhint="go" maxlength="120" placeholder="Ex. lasagne à la viande classique, pas piquante">
       <div class="suggestions-plats">${menus.map(x => `<button class="puce" data-feuille="menu" data-valeur="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <button class="btn btn-plein" data-feuille="go">${ico('verre')}Trouver ma bouteille</button>
-      <p class="petit">Environ un ou deux sous, avec ta clé. Claude reçoit la liste de tes bouteilles à la maison avec tes verdicts, sans tes impressions.</p>
+      <p class="petit">Environ un ou deux sous, avec ta clé. Claude reçoit la liste de ton cellier avec tes verdicts, sans tes impressions.</p>
       <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
       go: v => chercherQuoiOuvrir(v.menu),
       menu: (v, b) => chercherQuoiOuvrir(b.dataset.valeur),
@@ -1656,8 +1829,11 @@ async function demarrer() {
   document.querySelectorAll('[data-icone]').forEach(el => el.insertAdjacentHTML('afterbegin', ico(el.dataset.icone)));
   scan.initialiser($('#video'), surCode);
   brancher();
-  try { etat.produits = await bd.toutLesProduits(); }
-  catch (e) { console.error(e); toast(`Le carnet ne s'ouvre pas : ${esc(e.message || e)}`, 6000); }
+  try {
+    etat.produits = await bd.toutLesProduits();
+    const changes = migrer(etat.produits);
+    if (changes.length) await bd.enregistrer(changes, []);
+  } catch (e) { console.error(e); toast(`Le carnet ne s'ouvre pas : ${esc(e.message || e)}`, 6000); }
   indexer();
   if (!estInstallee() && estIOS() && !sessionStorage.getItem('banniere')) $('#banniere-installer').hidden = false;
   aller('scan');

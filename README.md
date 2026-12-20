@@ -5,7 +5,8 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 Étape 1 du projet : une application web installée sur l'écran d'accueil de l'iPhone.
 
 - Ouverture directe sur le scan du code-barres.
-- Verdict en un tap : Aimé, Correct, Pas aimé, À essayer.
+- Verdict en un tap : Aimé, Correct, Pas aimé. Le verdict ne range rien : il dit ce que tu en as pensé.
+- Trois onglets : Carnet (ce que tu as goûté), Cellier (ce qui est à la maison, jamais goûtées et déjà goûtées), À trouver (tes envies, jamais une bouteille que tu as). « J'en ouvre une » retire une bouteille du cellier et demande le verdict si elle n'avait jamais été goûtée.
 - Produit inconnu : photo de l'étiquette, nom confirmé (mots lus sur la photo, sur le téléphone), puis verdict.
 - Listes, recherche par nom, mode rafale, ajout de mémoire, export et import.
 - Hors ligne, sans compte. Rien n'est envoyé à un serveur : le site sert seulement les fichiers de l'appli, le carnet reste dans le téléphone (IndexedDB).

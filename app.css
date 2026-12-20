@@ -103,12 +103,12 @@ body[data-ecran="reglages"] #ecran-reglages { display: flex; }
 body.code-lu .viseur-cadre i { border-color: var(--aime); }
 body.code-lu .viseur-laser { background: var(--aime); box-shadow: 0 0 16px var(--aime); }
 
-.scan-bas { padding: 40px 16px calc(var(--bas) + 12px); background: linear-gradient(#0000, #000c 40%); text-align: center; }
+.scan-bas { padding: 40px 16px calc(var(--bas) + 76px); background: linear-gradient(#0000, #000c 40%); text-align: center; }
 .scan-message { margin: 0 0 6px; font-size: 16px; color: #fff; text-shadow: 0 1px 6px #000; }
 .scan-attache { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 6px; padding: 10px 12px; border-radius: 12px; background: var(--a-essayer); color: #fff; font-weight: 600; font-size: 15px; }
 .scan-attache .btn-texte { color: #fff; text-decoration: underline; }
 .lien-discret { font-size: 14px; color: #ffffffb0; padding: 6px 10px; margin-bottom: 8px; text-decoration: underline; text-underline-offset: 3px; }
-.dock { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.dock { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .dock-btn {
   display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 6px;
   border-radius: 18px; background: #1d1216d9; border: 1px solid #ffffff1f; font-size: 14px; font-weight: 600;
@@ -375,3 +375,36 @@ label.declencheur { display: block; }
 .choix .rangee { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .choix .btn { min-height: 44px; font-size: 15px; padding: 8px 10px; }
 .feuille-boite .liste-choix { display: grid; gap: 10px; max-height: 60vh; overflow-y: auto; }
+
+/* ---------- Onglets : Scanner, Carnet, Cellier, À trouver ---------- */
+.onglets { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: none; grid-template-columns: repeat(4, 1fr);
+  padding: 6px 6px calc(var(--bas) + 4px); background: #120a0df2; border-top: 1px solid var(--ligne);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+body[data-ecran="scan"] .onglets, body[data-ecran="carnet"] .onglets { display: grid; }
+.onglet { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; border-radius: 12px; font-size: 12px; font-weight: 600; color: var(--texte-pale); }
+.onglet svg { width: 24px; height: 24px; }
+body[data-ecran="scan"] .o-scan,
+body[data-ecran="carnet"][data-onglet="carnet"] .o-carnet,
+body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier,
+body[data-ecran="carnet"][data-onglet="trouver"] .o-trouver { color: #fff; background: var(--surface-2); }
+body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--vin-clair); }
+.carnet-defile { padding-bottom: calc(var(--bas) + 96px); }
+.liste-resume { margin: 0; font-size: 15px; color: var(--texte-doux); }
+.liste-bas { display: grid; gap: 10px; }
+.pastille.jamais, .pastille.a_essayer { background: var(--a-essayer); }
+.v-fond-jamais { background: linear-gradient(170deg, #5a8ee2, #2f5aa6); color: #fff; }
+.rangement { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.btn-ranger { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; border-radius: 16px; font-size: 16px; font-weight: 650; border: 2px solid var(--ligne); background: var(--surface); }
+.btn-ranger svg { width: 22px; height: 22px; }
+.btn-ranger.cellier { border-color: var(--vin-clair); }
+.btn-ranger.trouver { border-color: var(--a-essayer); }
+.btn-ranger.choisi { background: var(--surface-2); box-shadow: 0 0 0 3px #ffffff30; }
+#form-verdicts { display: flex; flex-direction: column; gap: 10px; }
+.verdicts.trois .btn-verdict { flex-direction: column; gap: 4px; min-height: 64px; font-size: 16px; }
+.etiquette-statut { margin: -4px 0 12px; font-size: 15px; color: var(--texte-doux); }
+.envie.actif { border-color: var(--a-essayer); color: #fff; }
+.verdict-bas .rangee.trois-col { grid-template-columns: 1fr 1fr 1fr; }
+.liste .groupe { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 4px 6px; font-family: var(--serif); font-size: 19px; color: var(--texte); border-bottom: 1px solid var(--ligne); margin-bottom: 4px; }
+.liste .groupe .n { font-family: inherit; font-size: 14px; color: var(--texte-pale); }
+.verdict-bas .rangement .btn-ranger { background: #ffffff1a; border-color: #ffffff60; color: inherit; }
+.verdict-bas .rangement .btn-ranger.choisi { background: #ffffff38; }
