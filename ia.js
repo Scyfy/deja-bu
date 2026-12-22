@@ -101,6 +101,42 @@ async function appeler(cle, corps) {
   return texte;
 }
 
+// ---------- Recherche web avec sources (description, accords, service) ----------
+const SITES_EXCLUS = ['pinterest.com', 'facebook.com', 'instagram.com', 'tiktok.com', 'reddit.com', 'quora.com', 'youtube.com'];
+
+/** Appel avec recherche web. Renvoie { segments: [{t, c:[indices]}], sources: [{url, titre}] }. */
+async function rechercher(cle, corps) {
+  const messages = [...corps.messages];
+  let contenu = [];
+  for (let tour = 0; tour < 3; tour++) {
+    const donnees = await appelerBrut(cle, { ...corps, messages });
+    contenu = contenu.concat((donnees && donnees.content) || []);
+    if (!donnees || donnees.stop_reason !== 'pause_turn') break;
+    // Recherche longue : on laisse Claude continuer là où il était rendu.
+    messages.push({ role: 'assistant', content: donnees.content });
+  }
+  // Le texte utile vient après la dernière recherche.
+  let debut = 0;
+  contenu.forEach((b, i) => { if (b.type === 'web_search_tool_result') debut = i + 1; });
+  const sources = [];
+  const indexDe = (url, titre) => {
+    let i = sources.findIndex(s => s.url === url);
+    if (i < 0) { sources.push({ url, titre: titre || url }); i = sources.length - 1; }
+    return i;
+  };
+  const segments = contenu.slice(debut)
+    .filter(b => b.type === 'text' && b.text)
+    .map(b => ({
+      t: b.text.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/\*\*/g, ''),
+      c: [...new Set((b.citations || []).filter(c => c.url).map(c => indexDe(c.url, c.title)))],
+    }));
+  if (!segments.map(s => s.t).join('').trim()) {
+    const erreur = contenu.find(b => b.type === 'web_search_tool_result' && b.content && b.content.type === 'web_search_tool_result_error');
+    throw new Error(erreur ? `La recherche web n'a pas fonctionné (${erreur.content.error_code}) : réessaie plus tard.` : 'Rien trouvé de fiable pour ce vin : réessaie, ou vérifie le nom et le millésime.');
+  }
+  return { segments, sources };
+}
+
 // ---------- Description : cherchée chez le producteur, la SAQ et les critiques, avec sources ----------
 const SYSTEME_DESCRIPTION = `Tu aides un amateur de vin québécois à tenir son carnet de dégustation personnel.
 Cherche sur le web ce qu'on dit de CE vin précis (producteur, cuvée, millésime) : ce que c'est, et comment il goûte.
@@ -135,11 +171,13 @@ export async function decrire({ cle, modele, produit, photo }) {
   return { texte: r.segments.map(x => x.t).join('').replace(/\s+/g, ' ').trim(), ...r };
 }
 
-const SYSTEME_ACCORDS = `Tu aides un amateur de vin québécois à choisir quoi manger avec une bouteille de son carnet.
-À partir du nom, du producteur, du millésime, de la photo de l'étiquette (s'il y en a une) et de la description du produit (s'il y en a une), propose exactement cinq accords mets-vins.
-Dans cet ordre : un plat du quotidien au Québec, trois plats pour recevoir (des plats qui font de l'effet à table, variés entre eux), puis un fromage, québécois si possible.
+// ---------- Accords : ce que suggèrent le producteur et la SAQ, adapté à nos plats ----------
+const SYSTEME_ACCORDS = `Tu aides un amateur de vin québécois à choisir quoi manger avec une bouteille précise de son carnet.
+D'abord, cherche sur le web ce que suggèrent pour CE vin précis (producteur, cuvée, millésime) : la fiche technique du producteur sur son site officiel, puis la fiche du produit à la SAQ, puis au besoin un critique ou un guide spécialisé. Deux recherches suffisent. Les accords de Vivino et des sites de vente sont souvent génériques pour tout un style : ne t'en sers pas comme source.
+Ensuite, propose exactement cinq accords mets-vins, dans cet ordre : un plat du quotidien au Québec, trois plats pour recevoir (des plats qui font de l'effet à table, variés entre eux), puis un fromage, québécois si possible.
+Pars de ce que suggèrent tes sources quand tu en trouves, et adapte-le à la cuisine d'ici : si le producteur suggère l'agneau, un gigot d'agneau du Québec peut devenir un des plats pour recevoir. Dans la raison, dis d'où ça vient (« suggéré par le producteur », « la SAQ propose… »). Pour les autres lignes, ton jugement de sommelier : corps, acidité, tanins, région. N'invente jamais une source.
 Pour le plat du quotidien, choisis celui qui va le mieux avec CE vin précis, parmi une grande variété : tourtière, ragoût de boulettes, pâté au saumon, sauce à spaghetti maison, hot chicken, fèves au lard, soupe aux pois, bouilli, cipaille, croque-monsieur, poulet rôti du dimanche, pizza maison, pâté chinois, et bien d'autres. Ne prends pas le pâté chinois par défaut : propose-le seulement s'il est vraiment le meilleur choix pour ce vin. Un blanc, un rosé ou des bulles appellent d'autres plats qu'un rouge corsé.
-Format strict : cinq lignes, une par accord, sous la forme « Plat : raison courte » (la raison en moins de douze mots). Rien avant, rien après, pas de puces, pas de numéros, pas de markdown.
+Fais tes recherches d'abord, sans rien écrire avant. Ensuite, format strict : cinq lignes, une par accord, sous la forme « Plat : raison courte » (la raison en moins de quinze mots). Rien avant, rien après, pas de puces, pas de numéros, pas de markdown.
 Écris en français du Québec. N'utilise jamais le tiret long ni le demi-tiret.`;
 
 function lignesAccords(texte) {
@@ -150,61 +188,29 @@ function lignesAccords(texte) {
     .join('\n');
 }
 
-/** Propose cinq accords mets-vins pour le produit. */
+/** Cinq accords mets-vins : ce que suggèrent le producteur et la SAQ, adapté à nos plats. Renvoie { texte, segments, sources }. */
 export async function accords({ cle, modele, produit, photo }) {
   const contenu = [];
   const image = await photoPourIa(photo);
   if (image) contenu.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } });
+  const code = (produit.codes || [])[0];
   const lignes = [
     `Nom : ${produit.nom || '(inconnu, lis-le sur l\'étiquette)'}`,
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
     `Catégorie : ${produit.categorie || 'vin'}`,
+    code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
     produit.description ? `Description du produit : ${produit.description}` : '',
   ].filter(Boolean);
   contenu.push({ type: 'text', text: lignes.join('\n') });
-  const texte = await appeler(cle, {
+  const r = await rechercher(cle, {
     model: modele || MODELE_DEFAUT,
-    max_tokens: 1500,
+    max_tokens: 3000,
     system: SYSTEME_ACCORDS,
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2, blocked_domains: SITES_EXCLUS }],
     messages: [{ role: 'user', content: contenu }],
   });
-  return lignesAccords(sansTirets(texte));
-}
-
-const SITES_EXCLUS = ['pinterest.com', 'facebook.com', 'instagram.com', 'tiktok.com', 'reddit.com', 'quora.com', 'youtube.com'];
-
-/** Appel avec recherche web. Renvoie { segments: [{t, c:[indices]}], sources: [{url, titre}] }. */
-async function rechercher(cle, corps) {
-  const messages = [...corps.messages];
-  let contenu = [];
-  for (let tour = 0; tour < 3; tour++) {
-    const donnees = await appelerBrut(cle, { ...corps, messages });
-    contenu = contenu.concat((donnees && donnees.content) || []);
-    if (!donnees || donnees.stop_reason !== 'pause_turn') break;
-    // Recherche longue : on laisse Claude continuer là où il était rendu.
-    messages.push({ role: 'assistant', content: donnees.content });
-  }
-  // Le texte utile vient après la dernière recherche.
-  let debut = 0;
-  contenu.forEach((b, i) => { if (b.type === 'web_search_tool_result') debut = i + 1; });
-  const sources = [];
-  const indexDe = (url, titre) => {
-    let i = sources.findIndex(s => s.url === url);
-    if (i < 0) { sources.push({ url, titre: titre || url }); i = sources.length - 1; }
-    return i;
-  };
-  const segments = contenu.slice(debut)
-    .filter(b => b.type === 'text' && b.text)
-    .map(b => ({
-      t: b.text.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/\*\*/g, ''),
-      c: [...new Set((b.citations || []).filter(c => c.url).map(c => indexDe(c.url, c.title)))],
-    }));
-  if (!segments.map(s => s.t).join('').trim()) {
-    const erreur = contenu.find(b => b.type === 'web_search_tool_result' && b.content && b.content.type === 'web_search_tool_result_error');
-    throw new Error(erreur ? `La recherche web n'a pas fonctionné (${erreur.content.error_code}) : réessaie plus tard.` : 'Rien trouvé de fiable pour ce vin : réessaie, ou vérifie le nom et le millésime.');
-  }
-  return { segments, sources };
+  return { texte: lignesAccords(sansTirets(r.segments.map(x => x.t).join(''))), ...r };
 }
 
 // ---------- Service et garde : recherche sur des sites spécialisés, avec sources ----------

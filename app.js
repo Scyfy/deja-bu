@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -788,6 +788,7 @@ async function enregistrerForm(verdict, ou = null) {
       const p = etat.parId.get(f.id);
       if (!p) { etat.form = null; aller('carnet'); return; }
       if ((p.description || '') !== f.description) { p.descriptionIA = false; delete p.descriptionSourcee; }
+      if ((p.accords || '') !== f.accords) { delete p.accordsSources; if (f.accords) p.accordsCorriges = true; else delete p.accordsCorriges; }
       Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, accords: f.accords, categorie: f.categorie, majLe: t });
       if (verdict) changerVerdict(p, verdict); else retirerVerdict(p);
       const photos = [];
@@ -1054,19 +1055,31 @@ function blocService(p) {
 }
 
 function blocAccords(p) {
+  const as = p.accordsSources;
+  const marque = !p.accords ? 'avec sources' : p.accordsCorriges ? 'corrigés par toi' : as ? 'avec sources' : 'sans sources';
+  const titre = `<h3>Accords (IA) <span class="marque-ia">${marque}</span></h3>`;
   if (etat.iaAccordsEnCours === p.id) {
-    return `<div class="section"><h3>Accords (IA)</h3><p class="fiche-description attente">${ico('etincelle')}Claude cherche quoi manger avec ça…</p></div>`;
+    return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude regarde ce que suggèrent le producteur et la SAQ… (jusqu'à 30 secondes)</p></div>`;
   }
   if (p.accords) {
-    const items = p.accords.split('\n').filter(Boolean).map(l => {
-      const i = l.indexOf(':');
-      return i > 0 ? `<li><b>${esc(l.slice(0, i).trim())}</b><span>${esc(l.slice(i + 1).trim())}</span></li>` : `<li><span>${esc(l)}</span></li>`;
+    const lignes = as
+      ? texteAvecRenvois(as.segments, as.sources || []).split('\n').map(l => l.replace(/^\s*([-*•·]|\d+[.)])\s*/, '').trim()).filter(l => l.length > 2).slice(0, 6)
+      : p.accords.split('\n').filter(Boolean).map(esc);
+    const items = lignes.map(l => {
+      const m = l.match(/^([^:<]{2,60}?)\s*:\s*(.*)$/);
+      return m ? `<li><b>${m[1]}</b><span>${m[2]}</span></li>` : `<li><span>${l}</span></li>`;
     }).join('');
-    return `<div class="section"><h3>Accords (IA)</h3><ul class="accords">${items}</ul>
-      <div class="rangee-petite"><button class="btn-texte" data-action="ia-accords">${ico('etincelle')}Refaire</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-accords-effacer">Effacer</button></div></div>`;
+    const sources = as ? listeSources(as.sources) : '';
+    const pied = as
+      ? (sources ? `<ol class="sources">${sources}</ol><p class="petit">Cherché le ${dateCourte(as.le)}. Les lignes sans numéro viennent du jugement de Claude.</p>`
+        : '<p class="petit">Ni le producteur ni la SAQ ne suggèrent d\'accords trouvables pour ce vin : ces cinq viennent du jugement de Claude.</p>')
+      : p.accordsCorriges ? '' : '<p class="petit">Proposés de mémoire par Claude, sans recherche. « Refaire avec sources » pour partir des suggestions du producteur et de la SAQ.</p>';
+    return `<div class="section">${titre}<ul class="accords">${items}</ul>${pied}
+      <div class="rangee-petite"><button class="btn-texte" data-action="ia-accords">${ico('recherche')}${as ? 'Refaire' : 'Refaire avec sources'}</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-accords-effacer">Effacer</button></div></div>`;
   }
-  return `<div class="section"><h3>Accords (IA)</h3>${erreurIa(p, 'accords')}
-    <button class="btn btn-contour btn-large" data-action="ia-accords">${ico('etincelle')}Proposer des accords (IA)</button></div>`;
+  return `<div class="section">${titre}${erreurIa(p, 'accords')}
+    <button class="btn btn-contour btn-large" data-action="ia-accords">${ico('recherche')}Chercher des accords</button>
+    <p class="petit" style="margin:6px 0 0">Un plat du quotidien, trois pour recevoir, un fromage. Claude part de ce que suggèrent le producteur et la SAQ pour ce vin, l'adapte à nos plats et complète. Quelques sous.</p></div>`;
 }
 
 function blocDescription(p) {
@@ -1135,7 +1148,7 @@ function rendreReglages() {
     </div>
     <div class="bloc" id="r-ia">
       <h2>Description par l'IA</h2>
-      <p>Facultatif. Sur une fiche, Claude peut proposer une description du vin, cinq accords mets-vins, et chercher sur des sites spécialisés comment le servir et le garder, sources à l'appui. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
+      <p>Facultatif. Sur une fiche, Claude peut chercher une description du vin, cinq accords mets-vins, et comment le servir et le garder, sources à l'appui. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
       ${cleIA ? `<div class="ligne-reglage"><span>Clé enregistrée</span><span>se termine par ${esc(cleIA.slice(-4))}</span></div>
         <button class="btn btn-contour" data-action="ia-tester">Tester la clé</button>
         <button class="btn-texte btn-danger" style="justify-content:center" data-action="ia-cle-effacer">Retirer la clé de ce téléphone</button>`
@@ -1227,9 +1240,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'sources_accords', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1520,9 +1533,11 @@ const ACTIONS = {
     rendreFiche();
     try {
       const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
-      const accords = await ia.accords({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
-      if (!accords) throw new Error('Claude a répondu, mais sans accords lisibles : réessaie.');
-      p.accords = accords;
+      const r = await ia.accords({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
+      if (!r.texte) throw new Error('Claude a répondu, mais sans accords lisibles : réessaie.');
+      p.accords = r.texte;
+      p.accordsSources = { segments: r.segments, sources: r.sources, le: maintenant() };
+      delete p.accordsCorriges;
       p.majLe = maintenant();
       await persister(p);
     } catch (e) {
@@ -1571,6 +1586,8 @@ const ACTIONS = {
     const p = etat.parId.get(etat.courant);
     if (!p || !confirm('Effacer les accords de cette fiche?')) return;
     p.accords = '';
+    delete p.accordsSources;
+    delete p.accordsCorriges;
     p.majLe = maintenant();
     await persister(p);
     rendreFiche();
