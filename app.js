@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.11.0';
+const VERSION = '0.11.1';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -697,7 +697,7 @@ function majLiens() {
   const action = f.code ? 'Toucher pour y associer ce code' : 'Déjà là : toucher pour ouvrir la fiche';
   el.innerHTML = `<div class="liens-titre">Déjà dans tes vins?</div>` + trouves.map(p => `
     <button class="lien-produit" data-action="form-lien" data-id="${esc(p.id)}">${vignette(p)}
-      <span class="t"><span class="n">${esc(nomDe(p))}</span><br><span class="a">${action}</span></span>
+      <span class="t"><span class="n">${esc(nomDe(p))}</span><span class="a">${action}</span></span>
       ${pastille(p)}
     </button>`).join('');
 }
@@ -908,7 +908,7 @@ function filtrerTexte() {
 }
 
 const DANS_ONGLET = { carnet: () => true, cellier: aMaison };
-const PLACEHOLDERS = { carnet: 'Chercher un nom, un producteur, une couleur', cellier: 'Chercher une bouteille à la maison' };
+const PLACEHOLDERS = { carnet: 'Chercher un vin', cellier: 'Chercher une bouteille' };
 const FILTRES = {
   aime: p => p.verdict === 'aime', correct: p => p.verdict === 'correct', pas_aime: p => p.verdict === 'pas_aime',
   pasgoute: p => !goutee(p) && !aTrouver(p), trouver: aTrouver,
@@ -919,7 +919,7 @@ function rendreCarnet() {
   document.body.dataset.onglet = o;
   $('#liste-titre').textContent = ONGLETS[o];
   const nbMaison = etat.produits.reduce((s, p) => s + (p.maison > 0 ? p.maison : 0), 0);
-  $('#btn-bascule-vue').innerHTML = o === 'cellier' ? `${ico('carnet')}Voir tous mes vins` : `${ico('verre')}Voir mon cellier${nbMaison ? ` · ${bouteilles(nbMaison)}` : ''}`;
+  $('#btn-bascule-vue').innerHTML = o === 'cellier' ? `${ico('carnet')}Voir tous mes vins` : `${ico('verre')}Voir mon cellier${nbMaison ? ` (${nbMaison})` : ''}`;
   $('#btn-ouvrir-quoi').hidden = o !== 'cellier';
   $('#recherche').placeholder = PLACEHOLDERS[o];
   $('#recherche').value = etat.recherche;
@@ -953,7 +953,7 @@ function majFiltres() {
 function ligneListe(p, sous, avecPastille = true) {
   sous = [COULEURS[p.couleur] || '', ...sous];
   return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
-      <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous.filter(Boolean).map(esc).join(' · ')}</span></span>
+      <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><span class="ligne-sous">${sous.filter(Boolean).map(esc).join(' · ')}</span></span>
       ${avecPastille ? pastille(p) : ''}</button></li>`;
 }
 
@@ -1021,6 +1021,8 @@ function ouvrirFiche(id, retour) {
   else if (etat.ecran === 'verdict') etat.retourFiche = 'verdict';
   else if (etat.ecran === 'carnet') etat.retourFiche = 'carnet';
   aller('fiche');
+  // Chaque vin s'ouvre en haut de sa fiche, pas là où était rendu le précédent.
+  $('#fiche-contenu').scrollTop = 0;
 }
 
 function rendreFiche() {
