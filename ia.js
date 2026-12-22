@@ -1,20 +1,13 @@
-// Déjà bu : description proposée par l'IA (Claude), à la demande seulement.
+// Déjà bu : description, accords et service proposés par l'IA (Claude), à la demande seulement.
 // La clé reste dans ce téléphone. On envoie le nom, le producteur, le millésime,
 // la catégorie et la photo de l'étiquette : rien d'autre (ni verdict, ni note, ni carnet).
 const URL_API = 'https://api.anthropic.com/v1/messages';
 
 export const MODELES = {
-  'claude-sonnet-5-5': 'Sonnet 5.5 : plus calé en vin (environ 1 ¢ la description)',
+  'claude-sonnet-5-5': 'Sonnet 5.5 : plus calé en vin (recommandé)',
   'claude-haiku-5-5': 'Haiku 5.5 : économique, un peu moins précis',
 };
 export const MODELE_DEFAUT = 'claude-sonnet-5-5';
-
-const SYSTEME = `Tu aides un amateur de vin québécois à tenir son carnet de dégustation personnel.
-À partir du nom, du producteur, du millésime et de la photo de l'étiquette (s'il y en a une), rédige une courte description probable du produit, en français du Québec, sur un ton naturel et chaleureux.
-Format : trois ou quatre phrases sur ce que c'est (région, appellation, cépage ou style, si tu le sais) et le profil probable au nez et en bouche. Ne parle pas des accords mets-vins : ils ont leur propre section.
-Écris « probablement » quand tu n'es pas certain. Si tu ne reconnais pas le produit, décris ce que l'étiquette ou l'appellation laisse attendre, et dis-le franchement.
-N'invente jamais de prix, de note, de médaille, de degré d'alcool ni de chiffre précis.
-Pas de titre, pas de liste, pas de markdown. N'utilise jamais le tiret long ni le demi-tiret : des virgules, des deux-points ou des phrases séparées à la place.`;
 
 function versBase64(buffer) {
   const octets = new Uint8Array(buffer);
@@ -108,26 +101,38 @@ async function appeler(cle, corps) {
   return texte;
 }
 
-/** Propose une description du produit. */
+// ---------- Description : cherchée chez le producteur, la SAQ et les critiques, avec sources ----------
+const SYSTEME_DESCRIPTION = `Tu aides un amateur de vin québécois à tenir son carnet de dégustation personnel.
+Cherche sur le web ce qu'on dit de CE vin précis (producteur, cuvée, millésime) : ce que c'est, et comment il goûte.
+Sources à privilégier, dans cet ordre : la fiche technique du producteur sur son site officiel; la fiche du produit à la SAQ (notes de dégustation, pastille de goût); les critiques et guides spécialisés (James Suckling, Wine Spectator, Decanter, Jancis Robinson, Vinous, Wine Enthusiast, Wine Advocate, le Guide Hachette des vins, La Revue du vin de France, Bettane+Desseauve, Chacun son vin). Vivino seulement pour l'impression générale des buveurs, en le disant. Évite les sites de vente sans contenu d'expert, les forums et les réseaux sociaux.
+Fais tes recherches d'abord, sans rien écrire avant. Ensuite, écris trois ou quatre phrases en français du Québec, sur un ton naturel : ce que c'est (région, appellation, cépages), le nez, la bouche, la structure (corps, acidité, tanins, finale).
+Résume dans tes propres mots et dis d'où ça vient (« selon le producteur… », « James Suckling y trouve… »). Ne recopie jamais une note de dégustation mot pour mot, pas de longue citation. Une note de critique sur 100 seulement si elle est dans une source que tu cites. Si les sources parlent d'un autre millésime, dis-le.
+Si tu ne trouves rien de fiable pour ce vin, commence par « Estimation : » et décris ce que l'appellation, le style et l'étiquette laissent attendre. N'invente jamais une source, un prix ni un chiffre.
+Ne parle ni des accords mets-vins ni du service : ils ont leur propre section. Pas de titre, pas de liste, pas de markdown. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Cherche une description du produit, avec les sources citées. Renvoie { texte, segments, sources }. */
 export async function decrire({ cle, modele, produit, photo }) {
   const contenu = [];
   const image = await photoPourIa(photo);
   if (image) contenu.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } });
+  const code = (produit.codes || [])[0];
   const lignes = [
     `Nom : ${produit.nom || '(inconnu, lis-le sur l\'étiquette)'}`,
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
     `Catégorie : ${produit.categorie || 'vin'}`,
-    image ? 'La photo est celle de l\'étiquette.' : 'Pas de photo de l\'étiquette.',
+    code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
+    image ? 'La photo est celle de l\'étiquette : sers-t\'en pour bien identifier le vin.' : '',
   ].filter(Boolean);
   contenu.push({ type: 'text', text: lignes.join('\n') });
-  const texte = await appeler(cle, {
+  const r = await rechercher(cle, {
     model: modele || MODELE_DEFAUT,
-    max_tokens: 1500,
-    system: SYSTEME,
+    max_tokens: 3000,
+    system: SYSTEME_DESCRIPTION,
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, blocked_domains: SITES_EXCLUS }],
     messages: [{ role: 'user', content: contenu }],
   });
-  return sansTirets(texte);
+  return { texte: r.segments.map(x => x.t).join('').replace(/\s+/g, ' ').trim(), ...r };
 }
 
 const SYSTEME_ACCORDS = `Tu aides un amateur de vin québécois à choisir quoi manger avec une bouteille de son carnet.
@@ -167,38 +172,11 @@ export async function accords({ cle, modele, produit, photo }) {
   return lignesAccords(sansTirets(texte));
 }
 
-// ---------- Service et garde : recherche sur des sites spécialisés, avec sources ----------
-const SYSTEME_SERVICE = `Tu aides un amateur de vin québécois à bien servir une bouteille précise de son carnet.
-Cherche sur le web, pour CE vin précis (producteur, cuvée, millésime), quatre renseignements : la température de service, s'il faut le passer en carafe (et combien de temps), son potentiel de garde, et le meilleur moment pour l'ouvrir.
-Sources à privilégier, dans cet ordre : la fiche technique du producteur sur son site officiel; les critiques et guides spécialisés (Decanter, Jancis Robinson, Wine Spectator, Vinous, Wine Enthusiast, James Suckling, Wine Advocate, le Guide Hachette des vins, La Revue du vin de France, Bettane+Desseauve, Chacun son vin); les fenêtres de dégustation de CellarTracker. La SAQ seulement en dernier recours. Évite les sites de vente sans contenu d'expert, les forums et les réseaux sociaux.
-Fais tes recherches d'abord, sans rien écrire avant. Ensuite, réponds en exactement quatre lignes, en français du Québec, sans rien avant ni après :
-Température : ...
-Carafe : ...
-Garde : ...
-Meilleur moment : ...
-Chaque ligne s'appuie sur une source trouvée pour ce vin ou ce millésime. Si tu ne trouves pas de source fiable pour une ligne, commence-la par « Estimation : » et dis sur quoi elle repose (style, appellation, millésime). N'invente jamais une source ni un chiffre. Pas de markdown. N'utilise jamais le tiret long ni le demi-tiret.`;
-
 const SITES_EXCLUS = ['pinterest.com', 'facebook.com', 'instagram.com', 'tiktok.com', 'reddit.com', 'quora.com', 'youtube.com'];
 
-/** Cherche comment servir ce vin, avec les sources citées. Renvoie { segments: [{t, c:[indices]}], sources: [{url, titre}] }. */
-export async function service({ cle, modele, produit }) {
-  const code = (produit.codes || [])[0];
-  const lignes = [
-    `Vin : ${produit.nom || '(nom inconnu)'}`,
-    produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
-    `Catégorie : ${produit.categorie || 'vin'}`,
-    code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
-    produit.description ? `Ce qu'on sait déjà : ${produit.description}` : '',
-  ].filter(Boolean);
-  const messages = [{ role: 'user', content: lignes.join('\n') }];
-  const corps = {
-    model: modele || MODELE_DEFAUT,
-    max_tokens: 3000,
-    system: SYSTEME_SERVICE,
-    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4, blocked_domains: SITES_EXCLUS }],
-    messages,
-  };
+/** Appel avec recherche web. Renvoie { segments: [{t, c:[indices]}], sources: [{url, titre}] }. */
+async function rechercher(cle, corps) {
+  const messages = [...corps.messages];
   let contenu = [];
   for (let tour = 0; tour < 3; tour++) {
     const donnees = await appelerBrut(cle, { ...corps, messages });
@@ -227,6 +205,38 @@ export async function service({ cle, modele, produit }) {
     throw new Error(erreur ? `La recherche web n'a pas fonctionné (${erreur.content.error_code}) : réessaie plus tard.` : 'Rien trouvé de fiable pour ce vin : réessaie, ou vérifie le nom et le millésime.');
   }
   return { segments, sources };
+}
+
+// ---------- Service et garde : recherche sur des sites spécialisés, avec sources ----------
+const SYSTEME_SERVICE = `Tu aides un amateur de vin québécois à bien servir une bouteille précise de son carnet.
+Cherche sur le web, pour CE vin précis (producteur, cuvée, millésime), quatre renseignements : la température de service, s'il faut le passer en carafe (et combien de temps), son potentiel de garde, et le meilleur moment pour l'ouvrir.
+Sources à privilégier, dans cet ordre : la fiche technique du producteur sur son site officiel; les critiques et guides spécialisés (Decanter, Jancis Robinson, Wine Spectator, Vinous, Wine Enthusiast, James Suckling, Wine Advocate, le Guide Hachette des vins, La Revue du vin de France, Bettane+Desseauve, Chacun son vin); les fenêtres de dégustation de CellarTracker. La SAQ seulement en dernier recours. Évite les sites de vente sans contenu d'expert, les forums et les réseaux sociaux.
+Fais tes recherches d'abord, sans rien écrire avant. Ensuite, réponds en exactement quatre lignes, en français du Québec, sans rien avant ni après :
+Température : ...
+Carafe : ...
+Garde : ...
+Meilleur moment : ...
+Chaque ligne s'appuie sur une source trouvée pour ce vin ou ce millésime. Si tu ne trouves pas de source fiable pour une ligne, commence-la par « Estimation : » et dis sur quoi elle repose (style, appellation, millésime). N'invente jamais une source ni un chiffre. Pas de markdown. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+
+/** Cherche comment servir ce vin, avec les sources citées. Renvoie { segments: [{t, c:[indices]}], sources: [{url, titre}] }. */
+export async function service({ cle, modele, produit }) {
+  const code = (produit.codes || [])[0];
+  const lignes = [
+    `Vin : ${produit.nom || '(nom inconnu)'}`,
+    produit.producteur ? `Producteur : ${produit.producteur}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    `Catégorie : ${produit.categorie || 'vin'}`,
+    code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
+    produit.description ? `Ce qu'on sait déjà : ${produit.description}` : '',
+  ].filter(Boolean);
+  return rechercher(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 3000,
+    system: SYSTEME_SERVICE,
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4, blocked_domains: SITES_EXCLUS }],
+    messages: [{ role: 'user', content: lignes.join('\n') }],
+  });
 }
 
 // ---------- Mode chasse : cette bouteille va-t-elle avec ce plat? ----------

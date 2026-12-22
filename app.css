@@ -408,3 +408,5 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .liste .groupe .n { font-family: inherit; font-size: 14px; color: var(--texte-pale); }
 .verdict-bas .rangement .btn-ranger { background: #ffffff1a; border-color: #ffffff60; color: inherit; }
 .verdict-bas .rangement .btn-ranger.choisi { background: #ffffff38; }
+.fiche-description.estime { border-color: var(--correct); }
+.fiche-description .renvoi a { margin-left: 1px; }

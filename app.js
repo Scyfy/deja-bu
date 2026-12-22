@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -787,7 +787,7 @@ async function enregistrerForm(verdict, ou = null) {
     } else {
       const p = etat.parId.get(f.id);
       if (!p) { etat.form = null; aller('carnet'); return; }
-      if ((p.description || '') !== f.description) p.descriptionIA = false;
+      if ((p.description || '') !== f.description) { p.descriptionIA = false; delete p.descriptionSourcee; }
       Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, accords: f.accords, categorie: f.categorie, majLe: t });
       if (verdict) changerVerdict(p, verdict); else retirerVerdict(p);
       const photos = [];
@@ -1011,6 +1011,23 @@ function texteService(sv) {
   return sv && sv.segments ? sv.segments.map(s => s.t).join('').trim() : '';
 }
 
+function texteAvecRenvois(segments, sources) {
+  let html = '';
+  for (const seg of segments) {
+    html += esc(seg.t);
+    if (seg.c && seg.c.length) html += '<sup class="renvoi">' + seg.c.map(i => sources[i] ? `<a href="${esc(sources[i].url)}" target="_blank" rel="noopener">${i + 1}</a>` : '').join('') + '</sup>';
+  }
+  return html;
+}
+
+function listeSources(sources) {
+  return (sources || []).map((s, i) => {
+    let domaine = s.url;
+    try { domaine = new URL(s.url).hostname.replace(/^www\./, ''); } catch { /* adresse brute */ }
+    return `<li><a href="${esc(s.url)}" target="_blank" rel="noopener"><span class="num">${i + 1}</span>${esc(domaine)}<small>${esc(s.titre || '')}</small></a></li>`;
+  }).join('');
+}
+
 function blocService(p) {
   const titre = '<h3>Service et garde <span class="marque-ia">avec sources</span></h3>';
   if (etat.iaServiceEnCours === p.id) {
@@ -1018,24 +1035,14 @@ function blocService(p) {
   }
   const sv = p.service;
   if (sv && sv.segments && sv.segments.length) {
-    let html = '';
-    for (const seg of sv.segments) {
-      html += esc(seg.t);
-      if (seg.c && seg.c.length) {
-        html += '<sup class="renvoi">' + seg.c.map(i => sv.sources[i] ? `<a href="${esc(sv.sources[i].url)}" target="_blank" rel="noopener">${i + 1}</a>` : '').join('') + '</sup>';
-      }
-    }
+    const html = texteAvecRenvois(sv.segments, sv.sources || []);
     const lignes = html.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
       const m = l.match(/^([^:<]{2,30}?) :\s*(.*)$/);
       const estime = /Estimation\s*:/i.test(l);
       const detail = m ? (estime ? m[2].replace(/^Estimation\s*:\s*/i, '') : m[2]) : '';
       return `<li class="${estime ? 'estime' : ''}">${m ? `<b>${m[1]}</b><span>${detail}</span>` : `<span>${l}</span>`}</li>`;
     }).join('');
-    const sources = (sv.sources || []).map((s, i) => {
-      let domaine = s.url;
-      try { domaine = new URL(s.url).hostname.replace(/^www\./, ''); } catch { /* adresse brute */ }
-      return `<li><a href="${esc(s.url)}" target="_blank" rel="noopener"><span class="num">${i + 1}</span>${esc(domaine)}<small>${esc(s.titre || '')}</small></a></li>`;
-    }).join('');
+    const sources = listeSources(sv.sources);
     return `<div class="section">${titre}<ul class="accords service">${lignes}</ul>
       ${sources ? `<ol class="sources">${sources}</ol>` : '<p class="petit">Aucune source citée : traite ces lignes comme des estimations.</p>'}
       <p class="petit">Cherché le ${dateCourte(sv.le)}. Touche un numéro pour ouvrir sa source.</p>
@@ -1063,18 +1070,30 @@ function blocAccords(p) {
 }
 
 function blocDescription(p) {
+  const ds = p.descriptionIA && p.descriptionSourcee;
+  const marque = !p.description ? '<span class="marque-ia">avec sources</span>'
+    : !p.descriptionIA ? '<span class="marque-ia">corrigée par toi</span>'
+    : ds ? '<span class="marque-ia">avec sources</span>' : '<span class="marque-ia">sans sources</span>';
+  const titre = `<h3>Description (IA) ${marque}</h3>`;
   if (etat.iaEnCours === p.id) {
-    return `<div class="section"><h3>Description (IA)</h3><p class="fiche-description attente">${ico('etincelle')}Claude regarde l'étiquette et rédige…</p></div>`;
+    return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude fouille la fiche du producteur, la SAQ et les critiques… (jusqu'à 30 secondes)</p></div>`;
   }
   if (p.description) {
-    return `<div class="section"><h3>Description (IA)${p.descriptionIA ? '' : '<span class="marque-ia">corrigée par toi</span>'}</h3>
-      <p class="fiche-description">${esc(p.description).replace(/\n/g, '<br>')}</p>
-      <div class="rangee-petite"><button class="btn-texte" data-action="ia-decrire">${ico('etincelle')}Refaire</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-effacer">Effacer</button></div></div>`;
+    const estime = /^\s*Estimation\s*:/i.test(p.description);
+    const corps = ds ? texteAvecRenvois(ds.segments, ds.sources || []) : esc(p.description).replace(/\n/g, '<br>');
+    const sources = ds ? listeSources(ds.sources) : '';
+    const pied = ds
+      ? (sources ? `<ol class="sources">${sources}</ol><p class="petit">Cherché le ${dateCourte(ds.le)}. Touche un numéro pour ouvrir sa source.</p>`
+        : '<p class="petit">Aucune source trouvée pour ce vin : traite ce texte comme une estimation.</p>')
+      : p.descriptionIA ? '<p class="petit">Écrite de mémoire par Claude, sans recherche. « Refaire avec sources » pour la vérifier.</p>' : '';
+    return `<div class="section">${titre}
+      <p class="fiche-description${estime ? ' estime' : ''}">${corps}</p>${pied}
+      <div class="rangee-petite"><button class="btn-texte" data-action="ia-decrire">${ico('recherche')}${ds ? 'Refaire' : 'Refaire avec sources'}</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-effacer">Effacer</button></div></div>`;
   }
   const cle = PREF.get('cleIA', '');
-  return `<div class="section"><h3>Description (IA)</h3>${erreurIa(p, 'description')}
-    <button class="btn btn-contour btn-large" data-action="ia-decrire">${ico('etincelle')}Proposer une description (IA)</button>
-    <p class="petit" style="margin:6px 0 0">${cle ? "Envoie à Claude le nom, le millésime et la photo de l'étiquette. Rien d'autre de ton carnet." : 'À brancher une seule fois : ta clé Claude dans Réglages.'}</p></div>`;
+  return `<div class="section">${titre}${erreurIa(p, 'description')}
+    <button class="btn btn-contour btn-large" data-action="ia-decrire">${ico('recherche')}Chercher une description</button>
+    <p class="petit" style="margin:6px 0 0">${cle ? "Claude cherche chez le producteur, à la SAQ et chez les critiques, résume dans ses mots et cite ses sources. Quelques sous par recherche. Rien de ton carnet n'est envoyé, sauf le nom, le millésime et la photo de l'étiquette." : 'À brancher une seule fois : ta clé Claude dans Réglages.'}</p></div>`;
 }
 
 // ---------- Rendu : réglages ----------
@@ -1208,9 +1227,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'accords_ia', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, p.accords, texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1447,9 +1466,10 @@ const ACTIONS = {
     rendreFiche();
     try {
       const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
-      const texte = await ia.decrire({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
-      p.description = texte;
+      const r = await ia.decrire({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), produit: p, photo });
+      p.description = r.texte;
       p.descriptionIA = true;
+      p.descriptionSourcee = { segments: r.segments, sources: r.sources, le: maintenant() };
       p.majLe = maintenant();
       await persister(p);
     } catch (e) {
@@ -1560,6 +1580,7 @@ const ACTIONS = {
     if (!p || !confirm('Effacer la description de cette fiche?')) return;
     p.description = '';
     p.descriptionIA = false;
+    delete p.descriptionSourcee;
     p.majLe = maintenant();
     await persister(p);
     rendreFiche();
