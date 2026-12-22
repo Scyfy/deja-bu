@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -14,7 +14,7 @@ const VERDICTS = {
   a_essayer: { mot: 'À essayer', liste: 'À essayer', phrase: "Tu voulais l'essayer. C'est le moment?" },
 };
 const ORDRE = ['aime', 'correct', 'pas_aime'];
-const ONGLETS = { carnet: 'Carnet', cellier: 'Cellier', trouver: 'À trouver' };
+const ONGLETS = { carnet: 'Mes vins', cellier: 'Mon cellier' };
 const CATEGORIES = { vin: 'Vin', biere: 'Bière', cidre: 'Cidre', autre: 'Autre' };
 const COULEURS = { rouge: 'Rouge', blanc: 'Blanc', rose: 'Rosé', bulles: 'Bulles' };
 const boutonsCouleur = (courante, action) => Object.entries(COULEURS).map(([k, l]) => `<button class="couleur c-${k}${k === courante ? ' choisie' : ''}" data-action="${action}" data-c="${k}"><span class="pastille-couleur"></span>${l}</button>`).join('');
@@ -25,11 +25,12 @@ const ICONES = {
   rafale: S('<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/>'),
   memoire: S('<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 2 2"/>'),
   camera: S('<path d="M3.5 8.5A1.5 1.5 0 0 1 5 7h2.5L9 4.5h6L16.5 7H19a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/><circle cx="12" cy="12.5" r="3.5"/>'),
-  reglages: S('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  reglages: S('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
   torche: S('<path d="M7 3h10v4l-2.5 3.5V21h-5V10.5L7 7z"/><path d="M12 13.5v2.5"/>'),
   recherche: S('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
   code: S('<path d="M4 6v12M7.5 6v12M10 6v12M13.5 6v12M16 6v12M20 6v12"/>'),
   retour: S('<path d="m15 5-7 7 7 7"/>'),
+  suite: S('<path d="m9 5 7 7-7 7"/>'),
   partager: S('<path d="M12 15V3.5M8 7.5l4-4 4 4"/><path d="M6 11H5v9.5h14V11h-1"/>'),
   importer: S('<path d="M12 3.5V15M8 11l4 4 4-4"/><path d="M6 11H5v9.5h14V11h-1"/>'),
   poubelle: S('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13.5h10L18 7M9 7V4h6v3"/>'),
@@ -75,6 +76,7 @@ function etiquette(p) {
 }
 const pastille = p => { const e = etiquette(p); return `<span class="pastille ${e.cls}">${esc(e.mot)}</span>`; };
 const bouteilles = n => `${n} bouteille${n > 1 ? 's' : ''}`;
+const lectureIAPossible = () => !!PREF.get('cleIA', '') && PREF.get('lectureIA', true) && navigator.onLine;
 
 // Les « À essayer » d'avant la v0.7 : au cellier s'il y en a à la maison, sinon dans À trouver.
 function migrer(liste) {
@@ -172,7 +174,7 @@ async function ouvrirUne(p) {
   rafraichir();
   if (goutee(p)) { toast(`Santé! ${reste}`, 3000); return; }
   feuille(`<h2>Santé!</h2><p>${esc(nomDe(p))} : ${reste}</p>
-    <p>Une fois goûtée, ton verdict?</p>
+    <p>Une fois goûtée, ton avis?</p>
     <div class="verdicts trois">${ORDRE.map(v => `<button class="btn-verdict ${v}" data-feuille="v" data-verdict="${v}">${ico(v)}<span>${VERDICTS[v].mot}</span></button>`).join('')}</div>
     <button class="btn btn-contour" data-feuille="non">Plus tard</button>
     <p class="petit">Plus tard : rescanne la bouteille, ou ouvre sa fiche.</p>`, {
@@ -313,11 +315,11 @@ function surCode(code, { force = false } = {}) {
         ignorer(code, 4000);
       }
       if (etat.ecran === 'scan' && etat.cameraOk) scan.lancerLecture();
-    } else ouvrirForm({ source: 'scan', code });
+    } else ouvrirForm({ source: 'scan', code, cadre: lectureIAPossible() ? scan.capturerImage() : null });
     return;
   }
   if (p) { ignorer(code, 2500); montrerVerdict(p.id); }
-  else ouvrirForm({ source: 'scan', code });
+  else ouvrirForm({ source: 'scan', code, cadre: lectureIAPossible() ? scan.capturerImage() : null });
 }
 
 // ---------- J'ouvre quoi ce soir? ----------
@@ -436,7 +438,7 @@ function carteChasse(r, dansFeuille) {
 function majChasse() {
   const ch = etat.chasse;
   $('#pastille-chasse').hidden = !ch;
-  $('#btn-chasse').classList.toggle('actif-chasse', !!ch);
+  const bc = $('#btn-chasse'); if (bc) bc.classList.toggle('actif-chasse', !!ch);
   const plateau = $('#chasse-plateau');
   plateau.hidden = !ch || !ch.resultats.length;
   if (ch) {
@@ -492,13 +494,13 @@ function majAttache() {
 
 function majRafale() {
   $('#pastille-rafale').hidden = !etat.rafale;
-  $('#rafale-libelle').textContent = etat.rafaleCellier ? 'Cellier' : 'Rafale';
+  $('#rafale-libelle').textContent = etat.rafaleCellier ? 'Inventaire' : 'Plusieurs';
   $('#rafale-compte').textContent = etat.rafaleCompte;
-  $('#btn-rafale').classList.toggle('actif', etat.rafale);
+  const br = $('#btn-rafale'); if (br) br.classList.toggle('actif', etat.rafale);
   $('#scan-message').textContent = etat.chasse
     ? `Chasse « ${etat.chasse.plat} » : scanne les bouteilles une à une`
     : etat.rafale
-      ? (etat.rafaleCellier ? 'Cellier : scanne chaque bouteille, +1 au cellier à chaque scan' : 'Rafale : scanne, photo, nom, verdict, et on enchaîne')
+      ? (etat.rafaleCellier ? 'Inventaire : scanne chaque bouteille, une à la fois. Touche « Inventaire » en haut pour finir.' : 'Plusieurs bouteilles : scanne, donne ton avis, et on enchaîne')
       : 'Vise le code-barres de la bouteille';
 }
 
@@ -518,7 +520,7 @@ function montrerVerdict(id) {
 }
 
 function blocRangement(p) {
-  const cellier = aMaison(p) ? `${ico('verre')}Cellier : ${p.maison} (+1)` : `${ico('verre')}Au cellier`;
+  const cellier = aMaison(p) ? `${ico('verre')}J'en ai une de plus (${p.maison})` : `${ico('verre')}Au cellier`;
   const trouver = aMaison(p) ? '' : `<button class="btn-ranger trouver${p.envie ? ' choisi' : ''}" data-action="ranger" data-ou="trouver">${ico('cible')}${p.envie ? 'Dans À trouver' : 'À trouver'}</button>`;
   return `<div class="rangement"${trouver ? '' : ' style="grid-template-columns:1fr"'}><button class="btn-ranger cellier" data-action="ranger" data-ou="cellier">${cellier}</button>${trouver}</div>`;
 }
@@ -555,11 +557,12 @@ function rendreVerdict() {
         <button class="btn btn-contour" data-action="ouvrir-fiche" data-id="${esc(p.id)}"${g ? '' : ' style="grid-column:1/-1"'}>Fiche</button>
       </div>
       <button class="btn btn-scanner" data-action="aller-scan">${ico('camera')}Scanner un autre</button>
+      <button class="btn-texte verdict-accueil" data-action="accueil">Retour à l'accueil</button>
     </div>`;
 }
 
 // ---------- Formulaire : ajout et modification ----------
-function ouvrirForm({ source, code = null, produit = null }) {
+function ouvrirForm({ source, code = null, produit = null, cadre = null }) {
   const modif = !!produit;
   etat.form = {
     mode: modif ? 'modifier' : 'creer',
@@ -582,16 +585,20 @@ function ouvrirForm({ source, code = null, produit = null }) {
     jeton: 0,
     cible: 'nom',
     occupe: false,
-    etape: source === 'scan' && !modif ? 'photo' : 'saisie',
+    etape: source === 'scan' && !modif && !cadre ? 'photo' : 'saisie',
+    auto: !!(cadre && source === 'scan' && !modif),
+    autoRate: false,
   };
   remplirForm();
   aller('form');
-  if (etat.form.etape === 'saisie' && !modif) $('#f-nom').focus();
+  // Le code vient d'être lu : Claude essaie de reconnaître la bouteille sur cette image, sans photo de plus.
+  if (etat.form.auto) recevoirPhoto(cadre, { auto: true });
+  else if (etat.form.etape === 'saisie' && !modif) $('#f-nom').focus();
 }
 
 function remplirForm() {
   const f = etat.form;
-  const titre = f.mode === 'modifier' ? 'Modifier' : etat.rafale ? `Rafale · ${etat.rafaleCompte + 1}` : 'Nouveau produit';
+  const titre = f.mode === 'modifier' ? 'Modifier' : etat.rafale ? `Bouteille ${etat.rafaleCompte + 1}` : 'Nouvelle bouteille';
   $('#form-titre').textContent = titre;
   $('#form-photo .barre-titre').textContent = titre;
   $('#f-nom').value = f.nom;
@@ -605,8 +612,8 @@ function remplirForm() {
   $('#f-nom').closest('.champ').classList.remove('erreur');
   $('#form-plus').open = f.mode === 'modifier';
   $('#btn-form-enregistrer').hidden = f.mode !== 'modifier';
-  $('#form-indice').textContent = f.mode === 'modifier' ? 'Touche ton verdict (encore une fois pour l\'enlever), puis Enregistrer.' : 'Goûtée? Ton verdict. Sinon, range-la.';
-  $('#form-code').textContent = f.code ? `Code ${f.code}` : f.mode === 'creer' ? 'Sans code-barres (de mémoire)' : '';
+  $('#form-indice').textContent = f.mode === 'modifier' ? 'Touche ton avis (encore une fois pour l\'enlever), puis Enregistrer.' : "Tu l'as goûtée? Donne ton avis. Sinon, garde-la au cellier ou mets-la sur ta liste.";
+  $('#form-code').textContent = f.code ? '' : f.mode === 'creer' ? 'Sans code-barres' : '';
   $('#form-photo-code').textContent = f.code ? `Code ${f.code}` : '';
   majBoutonsForm();
   majVignetteForm();
@@ -631,6 +638,9 @@ function majPhotoEtape() {
   $('#form-photo .declencheur').hidden = sansCamera;
   $('#declencheur-alt').hidden = !sansCamera;
   $('#btn-sans-photo').textContent = f.mode === 'modifier' || f.vignette ? 'Retour' : 'Sans photo';
+  $('#form-photo .photo-consigne').innerHTML = f.autoRate
+    ? "Claude ne reconnaît pas la bouteille de ce côté.<br><b>Photographie l'étiquette avant.</b>"
+    : "Pas encore dans ton carnet.<br><b>Photographie l'étiquette.</b>";
 }
 
 function majBoutonsForm() {
@@ -665,7 +675,8 @@ function majSuggestions() {
   const el = $('#form-ocr');
   if (!f) { el.innerHTML = ''; return; }
   if (f.ocrEtat === 'ia') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Claude lit l'étiquette…</span>`;
-  else if (f.ocrEtat === 'ia-ok') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Lu par Claude : vérifie, puis ton verdict.</span>`;
+  else if (f.ocrEtat === 'ia-auto') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Reconnue par Claude : vérifie, puis ton avis. Touche la photo pour prendre l'étiquette avant.</span>`;
+  else if (f.ocrEtat === 'ia-ok') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Lu par Claude : vérifie, puis ton avis.</span>`;
   else if (f.ocrEtat === 'lecture') el.innerHTML = '<span class="etat">Lecture de l\'étiquette…</span>';
   else if (f.ocrEtat === 'rien') el.innerHTML = '<span class="etat">Rien de lisible sur la photo : tape le nom.</span>';
   else if (f.ocrEtat === 'erreur') el.innerHTML = '<span class="etat">Lecture indisponible : tape le nom.</span>';
@@ -684,10 +695,10 @@ function majLiens() {
   const trouves = etat.produits.filter(p => mots.every(m => norm(`${p.nom} ${p.producteur || ''}`).includes(m))).slice(0, 3);
   if (!trouves.length) { el.innerHTML = ''; return; }
   const action = f.code ? 'Toucher pour y associer ce code' : 'Déjà là : toucher pour ouvrir la fiche';
-  el.innerHTML = `<div class="liens-titre">Déjà dans ton carnet?</div>` + trouves.map(p => `
+  el.innerHTML = `<div class="liens-titre">Déjà dans tes vins?</div>` + trouves.map(p => `
     <button class="lien-produit" data-action="form-lien" data-id="${esc(p.id)}">${vignette(p)}
       <span class="t"><span class="n">${esc(nomDe(p))}</span><br><span class="a">${action}</span></span>
-      <span class="pastille ${p.verdict}">${VERDICTS[p.verdict].mot}</span>
+      ${pastille(p)}
     </button>`).join('');
 }
 
@@ -736,9 +747,10 @@ async function compresser(source) {
   return { blob, vignette: v.toDataURL('image/jpeg', 0.72) };
 }
 
-async function recevoirPhoto(source) {
+async function recevoirPhoto(source, { auto = false } = {}) {
   const f = etat.form;
   if (!f) return;
+  if (!auto) { f.auto = false; f.autoRate = false; }
   const jeton = ++f.jeton;
   const { blob, vignette: vig } = await compresser(source);
   if (etat.form !== f || f.jeton !== jeton) return;
@@ -762,7 +774,7 @@ async function recevoirPhoto(source) {
         if (lu.categorie && f.mode === 'creer') { f.categorie = lu.categorie; $('#f-categorie').value = lu.categorie; }
         if (lu.couleur && !f.couleur) f.couleur = lu.couleur;
         $('#f-nom').closest('.champ').classList.remove('erreur');
-        f.ocrEtat = 'ia-ok';
+        f.ocrEtat = auto ? 'ia-auto' : 'ia-ok';
         majSuggestions();
         majCouleursForm();
         majLiens();
@@ -773,6 +785,17 @@ async function recevoirPhoto(source) {
       console.warn('Lecture par Claude', e);
     }
     if (etat.form !== f || f.jeton !== jeton) return;
+    if (auto) {
+      // Pas reconnue par ce côté de la bouteille : on demande une photo de l'étiquette avant.
+      f.photo = null;
+      f.vignette = null;
+      f.autoRate = true;
+      f.ocrEtat = 'aucun';
+      majVignetteForm();
+      majSuggestions();
+      setEtape('photo');
+      return;
+    }
   }
   if (!PREF.get('ocr', true)) { f.ocrEtat = 'aucun'; majSuggestions(); return; }
   f.ocrEtat = 'lecture';
@@ -884,25 +907,30 @@ function filtrerTexte() {
   return mots.length ? etat.produits.filter(p => { const t = texteRecherche(p); return mots.every(m => t.includes(m)); }) : etat.produits;
 }
 
-const DANS_ONGLET = { carnet: dansCarnet, cellier: aMaison, trouver: aTrouver };
-const PLACEHOLDERS = { carnet: 'Chercher dans ce que tu as goûté', cellier: 'Chercher une bouteille à la maison', trouver: 'Chercher dans ta liste' };
+const DANS_ONGLET = { carnet: () => true, cellier: aMaison };
+const PLACEHOLDERS = { carnet: 'Chercher un nom, un producteur, une couleur', cellier: 'Chercher une bouteille à la maison' };
+const FILTRES = {
+  aime: p => p.verdict === 'aime', correct: p => p.verdict === 'correct', pas_aime: p => p.verdict === 'pas_aime',
+  pasgoute: p => !goutee(p) && !aTrouver(p), trouver: aTrouver,
+};
 
 function rendreCarnet() {
   const o = etat.onglet;
   document.body.dataset.onglet = o;
-  $('#liste-titre').textContent = o === 'carnet' ? 'Mon carnet' : o === 'cellier' ? 'Mon cellier' : 'À trouver';
+  $('#liste-titre').textContent = ONGLETS[o];
+  const nbMaison = etat.produits.reduce((s, p) => s + (p.maison > 0 ? p.maison : 0), 0);
+  $('#btn-bascule-vue').innerHTML = o === 'cellier' ? `${ico('carnet')}Voir tous mes vins` : `${ico('verre')}Voir mon cellier${nbMaison ? ` · ${bouteilles(nbMaison)}` : ''}`;
   $('#btn-ouvrir-quoi').hidden = o !== 'cellier';
   $('#recherche').placeholder = PLACEHOLDERS[o];
   $('#recherche').value = etat.recherche;
   const tous = etat.produits.filter(DANS_ONGLET[o]);
   const resume = $('#liste-resume');
   if (o === 'cellier') resume.textContent = tous.length ? `${bouteilles(tous.reduce((s, p) => s + p.maison, 0))}, ${tous.length} vin${tous.length > 1 ? 's' : ''} différent${tous.length > 1 ? 's' : ''}.` : '';
-  else if (o === 'trouver') resume.textContent = tous.length ? `${tous.length} vin${tous.length > 1 ? 's' : ''} sur ta liste pour la SAQ.` : '';
   else resume.textContent = '';
   resume.hidden = !resume.textContent;
   $('#liste-bas').innerHTML = o === 'cellier'
-    ? `<button class="btn btn-contour btn-large" data-action="inventaire">${ico('rafale')}Faire l'inventaire en Rafale</button>`
-    : `<button class="btn btn-contour btn-large" data-action="memoire">${ico('memoire')}Ajouter un vin de mémoire</button>`;
+    ? `<button class="btn btn-contour btn-large" data-action="inventaire">${ico('rafale')}Faire l'inventaire de ma cave</button>`
+    : `<button class="btn btn-contour btn-large" data-action="memoire">${ico('memoire')}Ajouter un vin sans code-barres</button>`;
   majFiltres();
   majListe();
   majRappel();
@@ -912,11 +940,12 @@ function majFiltres() {
   const el = $('#filtres');
   if (etat.onglet !== 'carnet') { el.hidden = true; el.innerHTML = ''; return; }
   el.hidden = false;
-  const base = filtrerTexte().filter(dansCarnet);
-  const n = { tout: base.length, sans: base.filter(p => !goutee(p)).length };
-  for (const v of ORDRE) n[v] = base.filter(p => p.verdict === v).length;
+  const base = filtrerTexte();
+  const n = { tout: base.length };
+  for (const k of Object.keys(FILTRES)) n[k] = base.filter(FILTRES[k]).length;
   const choix = [['tout', 'Tout'], ...ORDRE.map(v => [v, VERDICTS[v].liste])];
-  if (n.sans) choix.push(['sans', 'Sans verdict']);
+  if (n.pasgoute) choix.push(['pasgoute', 'Pas encore goûtés']);
+  if (n.trouver) choix.push(['trouver', 'À trouver']);
   if (!choix.some(([k]) => k === etat.filtre)) etat.filtre = 'tout';
   el.innerHTML = choix.map(([k, l]) => `<button class="filtre f-${k}${etat.filtre === k ? ' actif' : ''}" data-action="filtre" data-f="${k}">${l}<span class="n">${n[k]}</span></button>`).join('');
 }
@@ -929,9 +958,8 @@ function ligneListe(p, sous, avecPastille = true) {
 }
 
 const VIDES = {
-  carnet: ['Ton carnet est vide', 'Scanne une bouteille que tu as goûtée et donne ton verdict.'],
+  carnet: ['Aucun vin encore', 'Scanne une bouteille : elle apparaîtra ici, avec ton avis.'],
   cellier: ['Ton cellier est vide', "Fais l'inventaire en Rafale : chaque bouteille scannée compte pour une à la maison."],
-  trouver: ['Rien à trouver pour le moment', 'Un vin te fait envie? Scanne-le et touche « À trouver », ou ajoute-le de mémoire.'],
 };
 
 function majListe() {
@@ -940,7 +968,7 @@ function majListe() {
   const tous = etat.produits.filter(DANS_ONGLET[o]);
   if (!tous.length) { el.innerHTML = `<li class="vide"><h3>${VIDES[o][0]}</h3>${VIDES[o][1]}</li>`; return; }
   let liste = filtrerTexte().filter(DANS_ONGLET[o]);
-  if (o === 'carnet' && etat.filtre !== 'tout') liste = liste.filter(p => (etat.filtre === 'sans' ? !goutee(p) : p.verdict === etat.filtre));
+  if (o === 'carnet' && etat.filtre !== 'tout' && FILTRES[etat.filtre]) liste = liste.filter(FILTRES[etat.filtre]);
   if (!liste.length) {
     el.innerHTML = `<li class="vide">${etat.recherche ? `Rien trouvé pour « ${esc(etat.recherche)} ».` : 'Rien dans cette liste pour le moment.'}</li>`;
     return;
@@ -955,15 +983,8 @@ function majListe() {
     el.innerHTML = groupe('Jamais goûtées', liste.filter(p => !goutee(p))) + groupe('Déjà goûtées', liste.filter(goutee));
     return;
   }
-  if (o === 'trouver') {
-    el.innerHTML = liste.sort(recents).map(p => {
-      const sous = [p.producteur, p.millesime, note(p)];
-      return ligneListe(p, sous.some(Boolean) || p.couleur ? sous : [`Ajouté le ${dateCourte(p.creeLe)}`], goutee(p));
-    }).join('');
-    return;
-  }
   el.innerHTML = liste.sort(recents).map(p => {
-    const sous = [aMaison(p) ? `${p.maison} au cellier` : '', p.producteur, p.millesime, note(p)];
+    const sous = [aMaison(p) ? `${p.maison} à la maison` : '', p.producteur, p.millesime, note(p)];
     return ligneListe(p, sous.some(Boolean) || p.couleur ? sous : [p.codes && p.codes.length ? '' : 'Sans code-barres']);
   }).join('');
 }
@@ -976,6 +997,19 @@ function majRappel() {
   if (n >= 5 && (jours === null || jours >= 14)) {
     el.innerHTML = `<div class="rappel"><p>${jours === null ? 'Aucune sauvegarde encore.' : `Dernière sauvegarde : il y a ${jours} jours.`} Un carnet perdu, c'est pire que pas de carnet.</p><button class="btn-texte" data-action="exporter">Sauvegarder</button></div>`;
   } else el.innerHTML = '';
+}
+
+// ---------- Rendu : accueil ----------
+function rendreAccueil() {
+  const avecClaude = !!PREF.get('cleIA', '');
+  document.querySelectorAll('.outil-claude').forEach(el => { el.hidden = !avecClaude; });
+  const n = etat.produits.length;
+  const b = etat.produits.reduce((s, p) => s + (p.maison > 0 ? p.maison : 0), 0);
+  $('#accueil-resume').textContent = n ? [`${n} vin${n > 1 ? 's' : ''} noté${n > 1 ? 's' : ''}`, b ? `${bouteilles(b)} à la maison` : ''].filter(Boolean).join(' · ') : 'Rien encore : scanne ta première bouteille';
+  const ch = etat.chasse;
+  $('#accueil-chasse').innerHTML = ch
+    ? `<button class="outil outil-en-cours" data-action="aller-scan">${ico('cible')}<span><b>Chasse « ${esc(ch.plat)} » en cours</b><small>${ch.resultats.length} bouteille${ch.resultats.length > 1 ? 's' : ''} scannée${ch.resultats.length > 1 ? 's' : ''} : touche pour continuer</small></span></button>`
+    : '';
 }
 
 // ---------- Rendu : fiche ----------
@@ -994,7 +1028,7 @@ function rendreFiche() {
   const el = $('#fiche-contenu');
   const zone = $('#fiche-impressions');
   const brouillon = zone ? zone.value : null;
-  $('#fiche-retour-texte').textContent = etat.retourFiche === 'verdict' ? 'Verdict' : ONGLETS[etat.onglet];
+  $('#fiche-retour-texte').textContent = 'Retour';
   if (!p) { el.innerHTML = ''; return; }
   const sous = [p.categorie === 'vin' ? '' : CATEGORIES[p.categorie], p.producteur, p.millesime].filter(Boolean).map(esc).join(' · ');
   const hist = [...(p.historique || [])].reverse().map(h => `<li>${VERDICTS[h.v] ? VERDICTS[h.v].mot : esc(h.v)} · ${dateCourte(h.d)}</li>`).join('');
@@ -1004,23 +1038,25 @@ function rendreFiche() {
     <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
     <p class="fiche-sous">${sous || '&nbsp;'}</p>
     ${p.categorie === 'vin' || !p.categorie ? `<div class="couleurs fiche-couleurs">${boutonsCouleur(p.couleur, 'fiche-couleur')}</div>` : ''}
-    ${goutee(p) ? '' : '<p class="etiquette-statut">Pas encore goûtée. Ton verdict, une fois goûtée :</p>'}
+    ${goutee(p) ? '' : '<p class="etiquette-statut">Pas encore goûtée. Ton avis, une fois goûtée :</p>'}
     <div class="verdicts trois${goutee(p) ? ' selecteur' : ''}">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
-    ${goutee(p) ? '<div class="rangee-petite" style="margin:8px 0 4px"><button class="btn-texte" data-action="fiche-sans-verdict">Pas encore goûtée? Retirer le verdict</button></div>' : ''}
+    ${goutee(p) ? '<div class="rangee-petite" style="margin:8px 0 4px"><button class="btn-texte" data-action="fiche-sans-verdict">Pas encore goûtée? Retirer mon avis</button></div>' : ''}
     <div class="maison"><span class="libelle">Au cellier<small>${aMaison(p) ? 'Le « − » et le « + » pour corriger le compte' : 'Combien tu en as à la maison'}</small></span>
       <span class="pas"><button data-action="maison-moins" aria-label="Une de moins">−</button><b>${p.maison || 0}</b><button data-action="maison-plus" aria-label="Une de plus">+</button></span></div>
     ${aMaison(p) ? `<button class="btn btn-plein btn-large" data-action="fiche-ouvrir-une">${ico('verre')}J'en ouvre une</button>`
       : `<button class="btn btn-contour btn-large envie${p.envie ? ' actif' : ''}" data-action="ranger" data-ou="trouver">${ico('cible')}${p.envie ? 'Sur ma liste À trouver (retirer)' : 'Ajouter à À trouver'}</button>`}
     ${blocImpressions(p, brouillon)}
-    ${blocDescription(p)}
+    ${PREF.get('cleIA', '') || p.description || p.accords || (p.service && p.service.segments) ? `${blocDescription(p)}
     ${blocAccords(p)}
-    ${blocService(p)}
+    ${blocService(p)}` : `<div class="section"><h3>Aide de Claude</h3><p class="petit" style="margin:0">Description, accords et garde du vin, avec sources : possible avec une clé Claude, à mettre dans Réglages. Facultatif.</p></div>`}
+    <details class="plus details-tech"><summary>Codes-barres et historique</summary>
     <div class="section"><h3>Codes-barres</h3>
       <div class="codes">${(p.codes || []).map(c => `<button class="code" data-action="fiche-retirer-code" data-code="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="petit">Aucun code : ajouté de mémoire.</span>'}</div>
       <button class="btn btn-contour btn-large" style="margin-top:10px" data-action="fiche-ajouter-code">${ico('code')}Ajouter un code-barres</button>
       <p class="petit" style="margin:6px 0 0">Un même vin peut changer de code d'un millésime à l'autre. Touche un code pour le retirer.</p>
     </div>
     <div class="section"><h3>Historique</h3><ul class="historique">${hist}</ul><p class="petit">Ajouté le ${dateCourte(p.creeLe)}</p></div>
+    </details>
     <div class="section"><button class="btn btn-contour btn-large btn-danger" data-action="fiche-supprimer">${ico('poubelle')}Supprimer de Déjà bu</button></div>`;
   if (etat.urlPhoto) { URL.revokeObjectURL(etat.urlPhoto); etat.urlPhoto = null; }
   if (p.photoId) {
@@ -1225,7 +1261,7 @@ function rendreReglages() {
   })();
 }
 
-const RENDUS = { verdict: rendreVerdict, carnet: rendreCarnet, fiche: rendreFiche, reglages: rendreReglages, scan: () => { majChasse(); majAttache(); } };
+const RENDUS = { accueil: rendreAccueil, verdict: rendreVerdict, carnet: rendreCarnet, fiche: rendreFiche, reglages: rendreReglages, scan: () => { majChasse(); majAttache(); } };
 
 // ---------- Sauvegarde : export et import ----------
 function blobVersDataUrl(blob) {
@@ -1362,13 +1398,22 @@ function lancerInventaire() {
   if (etat.chasse) { etat.chasse = null; majChasse(); }
   majRafale();
   aller('scan');
-  toast('Cellier : chaque scan ajoute une bouteille au cellier.', 3000);
+  toast('Inventaire : chaque scan ajoute une bouteille au cellier.', 3000);
 }
 
 // ---------- Actions ----------
 const ACTIONS = {
   'aller-scan': () => { if (etat.dernierCode) ignorer(etat.dernierCode, 2500); aller('scan'); },
   'aller-carnet': () => aller('carnet'),
+  'accueil': () => aller('accueil'),
+  'voir-vins': () => { etat.onglet = 'carnet'; etat.filtre = 'tout'; etat.recherche = ''; aller('carnet'); const d = $('.carnet-defile'); if (d) d.scrollTop = 0; },
+  'voir-cellier': () => { etat.onglet = 'cellier'; etat.recherche = ''; aller('carnet'); const d = $('.carnet-defile'); if (d) d.scrollTop = 0; },
+  'basculer-vue': () => ACTIONS[etat.onglet === 'cellier' ? 'voir-vins' : 'voir-cellier'](),
+  'scan-fermer': () => {
+    if (etat.attacheA) { ACTIONS['annuler-attache'](); return; }
+    if (etat.rafale) ACTIONS.rafale();
+    aller('accueil');
+  },
   'onglet': el => {
     const o = el.dataset.o;
     if (o === 'scan') { if (etat.dernierCode) ignorer(etat.dernierCode, 2500); aller('scan'); return; }
@@ -1386,7 +1431,7 @@ const ACTIONS = {
   'rafale': () => {
     if (etat.rafale) {
       const n = etat.rafaleCompte;
-      toast(etat.rafaleCellier ? `Inventaire terminé : ${n} bouteille${n > 1 ? 's' : ''} comptée${n > 1 ? 's' : ''}.` : `Rafale terminée : ${n} ajouté${n > 1 ? 's' : ''}.`);
+      toast(etat.rafaleCellier ? `Inventaire terminé : ${n} bouteille${n > 1 ? 's' : ''} comptée${n > 1 ? 's' : ''}.` : `Terminé : ${n} vin${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''}.`);
       etat.rafale = false;
       etat.rafaleCellier = false;
       majRafale();
@@ -1400,19 +1445,19 @@ const ACTIONS = {
       if (etat.chasse) { etat.chasse = null; majChasse(); }
       majRafale();
       if (etat.ecran !== 'scan') aller('scan');
-      toast(cellier ? 'Cellier : chaque scan ajoute une bouteille au cellier.' : 'Rafale : on enchaîne les ajouts.', 3000);
+      toast(cellier ? 'Inventaire : chaque scan ajoute une bouteille au cellier.' : 'On enchaîne les ajouts.', 3000);
     };
-    feuille(`<h2>Rafale : pour quoi faire?</h2>
-      <button class="btn btn-plein" data-feuille="carnet">${ico('rafale')}Remplir mon carnet</button>
-      <p class="petit">Scanne, photo, nom, verdict, et on enchaîne.</p>
-      <button class="btn btn-plein" data-feuille="cellier">${ico('verre')}Faire l'inventaire de mon cellier</button>
+    feuille(`<h2>Plusieurs bouteilles</h2>
+      <button class="btn btn-plein" data-feuille="cellier">${ico('verre')}Compter les bouteilles de ma cave</button>
       <p class="petit">Chaque bouteille scannée compte pour une au cellier. Deux bouteilles pareilles : scanne-la deux fois, à quelques secondes d'intervalle.</p>
-      <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+      <button class="btn btn-contour" data-feuille="carnet">${ico('rafale')}Noter plusieurs vins goûtés</button>
+      <p class="petit">Scanne, donne ton avis, et on enchaîne.</p>
+      <button class="btn-texte" style="justify-content:center" data-feuille="non">Annuler</button>`, {
       carnet: () => lancer(false),
       cellier: () => lancer(true),
     });
   },
-  'memoire': () => ouvrirForm({ source: etat.ecran === 'carnet' ? 'carnet' : 'memoire' }),
+  'memoire': () => ouvrirForm({ source: etat.ecran === 'carnet' ? 'carnet' : etat.ecran === 'accueil' ? 'accueil' : 'memoire' }),
   'taper-code': () => {
     const s = prompt('Tape les chiffres sous le code-barres :');
     if (s === null) return;
@@ -1440,6 +1485,7 @@ const ACTIONS = {
     if (!f) { aller('scan'); return; }
     if (f.mode === 'modifier') { ouvrirFiche(f.id); return; }
     if (f.source === 'carnet') { aller('carnet'); return; }
+    if (f.source === 'accueil') { aller('accueil'); return; }
     if (f.code) ignorer(f.code, 3000);
     aller('scan');
   },
@@ -1894,7 +1940,7 @@ function brancher() {
 
 // ---------- Mises à jour de l'appli et hors-ligne ----------
 function rechargerSiCalme() {
-  if (etat.majEnAttente && !etat.form && (etat.ecran === 'scan' || etat.ecran === 'carnet')) location.reload();
+  if (etat.majEnAttente && !etat.form && ['accueil', 'scan', 'carnet'].includes(etat.ecran)) location.reload();
 }
 
 function enregistrerServiceWorker() {
@@ -1932,7 +1978,7 @@ async function demarrer() {
   } catch (e) { console.error(e); toast(`Le carnet ne s'ouvre pas : ${esc(e.message || e)}`, 6000); }
   indexer();
   if (!estInstallee() && estIOS() && !sessionStorage.getItem('banniere')) $('#banniere-installer').hidden = false;
-  aller('scan');
+  aller('accueil');
   enregistrerServiceWorker();
   protegerStockage();
   setTimeout(prechaufferOcr, 6000);

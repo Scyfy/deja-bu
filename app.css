@@ -40,6 +40,7 @@ b { font-weight: 650; }
 body[data-camera="on"] .camera { visibility: visible; }
 
 .ecran { position: fixed; inset: 0; z-index: 1; display: none; flex-direction: column; background: var(--fond); }
+body[data-ecran="accueil"] #ecran-accueil,
 body[data-ecran="scan"] #ecran-scan,
 body[data-ecran="verdict"] #ecran-verdict,
 body[data-ecran="form"] #ecran-form,
@@ -103,7 +104,7 @@ body[data-ecran="reglages"] #ecran-reglages { display: flex; }
 body.code-lu .viseur-cadre i { border-color: var(--aime); }
 body.code-lu .viseur-laser { background: var(--aime); box-shadow: 0 0 16px var(--aime); }
 
-.scan-bas { padding: 40px 16px calc(var(--bas) + 76px); background: linear-gradient(#0000, #000c 40%); text-align: center; }
+.scan-bas { padding: 40px 16px calc(var(--bas) + 18px); background: linear-gradient(#0000, #000c 40%); text-align: center; }
 .scan-message { margin: 0 0 6px; font-size: 16px; color: #fff; text-shadow: 0 1px 6px #000; }
 .scan-attache { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 6px; padding: 10px 12px; border-radius: 12px; background: var(--a-essayer); color: #fff; font-weight: 600; font-size: 15px; }
 .scan-attache .btn-texte { color: #fff; text-decoration: underline; }
@@ -412,8 +413,8 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .fiche-description .renvoi a { margin-left: 1px; }
 
 /* ---------- Couleur du vin ---------- */
-.couleurs { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; }
-.couleur { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--ligne); background: var(--surface); font-size: 15px; font-weight: 600; color: var(--texte-doux); }
+.couleurs { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 10px; }
+.couleur { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 11px; border-radius: 999px; border: 1.5px solid var(--ligne); background: var(--surface); font-size: 15px; font-weight: 600; color: var(--texte-doux); }
 .couleur.choisie { color: #fff; border-color: #fff; background: var(--surface-2); }
 .pastille-couleur { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #ffffff40; }
 .c-rouge .pastille-couleur { background: #8e1b2f; }
@@ -423,3 +424,42 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .fiche-couleurs { margin: -4px 0 14px; }
 .suggestions .lecture-ia { display: inline-flex; align-items: center; gap: 6px; color: var(--texte); }
 .suggestions .lecture-ia svg { width: 18px; height: 18px; color: var(--vin-clair); }
+
+/* ---------- v0.11 : accueil, Mes vins, scan simplifié ---------- */
+.onglets { display: none !important; }
+.ecran-accueil { background: radial-gradient(120% 60% at 50% 0%, #3a1622 0%, var(--fond) 60%); }
+.marque-accueil { font-size: 24px; }
+.accueil-defile { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 16px calc(var(--bas) + 24px); display: flex; flex-direction: column; gap: 14px; }
+.accueil-defile .banniere { position: static; margin: 0; }
+.gros-scan { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 42vh; border-radius: 28px; background: linear-gradient(160deg, var(--vin-clair), var(--vin)); color: #fff; box-shadow: 0 12px 40px #8e1b3a66; text-align: center; padding: 20px; }
+.gros-scan svg { width: 72px; height: 72px; }
+.gros-scan b { font-family: var(--serif); font-size: 30px; font-weight: 600; line-height: 1.15; }
+.gros-scan small { font-size: 16px; opacity: .85; }
+.gros-scan:active { transform: scale(.98); }
+.porte-vins { display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 20px; background: var(--surface); border: 1px solid var(--ligne); text-align: left; }
+.porte-vins > svg { width: 34px; height: 34px; color: var(--vin-clair); flex: none; }
+.porte-texte { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.porte-texte b { font-family: var(--serif); font-size: 24px; font-weight: 600; }
+.porte-texte small { font-size: 15px; color: var(--texte-doux); }
+.porte-fleche svg { width: 22px; height: 22px; color: var(--texte-pale); }
+.accueil-sous-titre { margin: 8px 2px -4px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--texte-pale); font-weight: 700; }
+.accueil-outils { display: grid; gap: 8px; }
+.outil { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--ligne); text-align: left; }
+.outil > svg { width: 26px; height: 26px; color: var(--vin-clair); flex: none; }
+.outil > span { display: flex; flex-direction: column; gap: 2px; }
+.outil b { font-size: 17px; }
+.outil small { font-size: 14px; color: var(--texte-doux); line-height: 1.3; }
+.outil-en-cours { border-color: var(--a-essayer); background: #1d2a44; }
+.outil-en-cours > svg { color: #9cc0ff; }
+.btn-fermer-scan { display: inline-flex; align-items: center; gap: 4px; padding: 8px 14px 8px 8px; border-radius: 99px; background: #0009; color: #fff; font-size: 16px; font-weight: 600; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.btn-fermer-scan svg { width: 20px; height: 20px; }
+.scan-liens { display: flex; flex-direction: column; align-items: center; }
+.vins-bas { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; gap: 10px; align-items: center; padding: 10px 14px calc(var(--bas) + 10px); background: #120a0df2; border-top: 1px solid var(--ligne); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.btn-scan-rond { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--ligne); color: #fff; }
+.btn-scan-rond svg { width: 26px; height: 26px; }
+.btn-bascule { flex: 1; min-height: 56px; font-size: 17px; }
+.btn-bascule svg { width: 22px; height: 22px; }
+.verdict-accueil { justify-content: center; color: inherit; opacity: .85; margin-top: 2px; }
+@media (min-width: 700px) { .vins-bas { max-width: 640px; margin: 0 auto; } }
+.details-tech { margin-top: 6px; }
+.details-tech > summary { font-size: 16px; color: var(--texte-doux); padding: 12px 0; }

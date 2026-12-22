@@ -17,23 +17,43 @@
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>
-<body data-ecran="scan" data-onglet="carnet">
+<body data-ecran="accueil" data-onglet="carnet">
 
 <div id="camera" class="camera"><video id="video" playsinline muted autoplay></video></div>
 
 <!-- SCAN -->
+<section id="ecran-accueil" class="ecran ecran-accueil">
+  <header class="barre">
+    <span class="barre-espace"></span>
+    <div class="barre-titre marque-accueil">Déjà bu</div>
+    <button class="btn-icone" data-action="aller-reglages" aria-label="Réglages et sauvegarde"><span data-icone="reglages"></span></button>
+  </header>
+  <div class="accueil-defile">
+  <div id="banniere-installer" class="banniere" hidden>
+    <p><b>Installe Déjà bu sur ton écran d'accueil.</b> Touche <span data-icone="partager" class="ico-inline"></span> Partager, puis « Sur l'écran d'accueil ». Ton carnet vivra dans l'appli installée, pas dans Safari.</p>
+    <button class="btn-texte" data-action="fermer-banniere">OK</button>
+  </div>
+    <div id="accueil-chasse"></div>
+    <button class="gros-scan" data-action="aller-scan"><span data-icone="camera"></span><b>Scanner une bouteille</b><small>Vise le code-barres, sur l'étiquette arrière</small></button>
+    <button class="porte-vins" data-action="voir-vins"><span data-icone="carnet"></span><span class="porte-texte"><b>Mes vins</b><small id="accueil-resume">Tout ce que tu as noté</small></span><span data-icone="suite" class="porte-fleche"></span></button>
+    <h2 class="accueil-sous-titre">Autres façons</h2>
+    <div class="accueil-outils">
+      <button class="outil outil-claude" data-action="ouvrir-quoi"><span data-icone="verre"></span><span><b>J'ouvre quoi ce soir?</b><small>Claude choisit dans ton cellier selon ton menu</small></span></button>
+      <button class="outil outil-claude" data-action="chasse"><span data-icone="cible"></span><span><b>À la SAQ : trouver pour un plat</b><small>Tu scannes, chaque bouteille s'allume en vert, jaune ou rouge</small></span></button>
+      <button class="outil" data-action="memoire"><span data-icone="memoire"></span><span><b>Ajouter sans code-barres</b><small>Un vin goûté au resto ou chez des amis</small></span></button>
+      <button class="outil" data-action="rafale"><span data-icone="rafale"></span><span><b>Entrer plusieurs bouteilles</b><small>Compter les bouteilles de ta cave, une à la fois</small></span></button>
+    </div>
+  </div>
+</section>
+
 <section id="ecran-scan" class="ecran ecran-scan">
   <header class="scan-haut">
-    <div class="marque">Déjà bu</div>
+    <button class="btn-fermer-scan" data-action="scan-fermer"><span data-icone="retour"></span>Accueil</button>
     <button id="pastille-rafale" class="pastille-rafale" data-action="rafale" hidden><span data-icone="rafale"></span><span id="rafale-libelle">Rafale</span> · <b id="rafale-compte">0</b></button>
     <button id="pastille-chasse" class="pastille-rafale pastille-chasse" data-action="chasse-fin" hidden><span data-icone="cible"></span><b id="chasse-plat"></b> · Terminer</button>
     <button id="btn-torche" class="btn-rond" data-action="torche" aria-label="Lampe de poche" hidden><span data-icone="torche"></span></button>
   </header>
 
-  <div id="banniere-installer" class="banniere" hidden>
-    <p><b>Installe Déjà bu sur ton écran d'accueil.</b> Touche <span data-icone="partager" class="ico-inline"></span> Partager, puis « Sur l'écran d'accueil ». Ton carnet vivra dans l'appli installée, pas dans Safari.</p>
-    <button class="btn-texte" data-action="fermer-banniere">OK</button>
-  </div>
 
   <div class="viseur" aria-hidden="true"><div class="viseur-cadre"><i></i><i></i><i></i><i></i><div class="viseur-laser"></div></div></div>
 
@@ -44,12 +64,10 @@
       <span id="scan-attache-texte"></span>
       <button class="btn-texte" data-action="annuler-attache">Annuler</button>
     </div>
-    <button class="lien-discret" data-action="taper-code">Le code ne passe pas? Le taper</button>
-    <nav class="dock">
-      <button id="btn-rafale" class="dock-btn" data-action="rafale"><span data-icone="rafale"></span><span>Rafale</span></button>
-      <button class="dock-btn" data-action="memoire"><span data-icone="memoire"></span><span>Mémoire</span></button>
-      <button id="btn-chasse" class="dock-btn" data-action="chasse"><span data-icone="cible"></span><span>Chasse</span></button>
-    </nav>
+    <div class="scan-liens">
+      <button class="lien-discret" data-action="taper-code">Le code ne passe pas? Le taper</button>
+      <button class="lien-discret" data-action="memoire">Pas de code-barres? L'ajouter à la main</button>
+    </div>
   </div>
 
   <div id="scan-erreur" class="scan-erreur" hidden>
@@ -59,7 +77,7 @@
     <button class="btn btn-plein" data-action="cam-reessayer">Réessayer</button>
     <label class="btn btn-contour">Photographier le code<input id="input-photo-code" type="file" accept="image/*" capture="environment" hidden></label>
     <button class="btn btn-contour" data-action="taper-code">Taper le code</button>
-    <button class="btn-texte" data-action="aller-carnet" style="justify-content:center">Ouvrir mon carnet</button>
+    <button class="btn-texte" data-action="voir-vins" style="justify-content:center">Voir mes vins</button>
   </div>
 </section>
 
@@ -71,7 +89,7 @@
   <div id="form-photo" class="form-photo">
     <header class="barre barre-transparente">
       <button class="btn-texte" data-action="form-annuler">Annuler</button>
-      <div class="barre-titre">Nouveau produit</div>
+      <div class="barre-titre">Nouvelle bouteille</div>
       <span class="barre-espace"></span>
     </header>
     <div class="photo-milieu">
@@ -92,7 +110,7 @@
   <div id="form-saisie" class="form-saisie">
     <header class="barre">
       <button class="btn-texte" data-action="form-annuler">Annuler</button>
-      <div class="barre-titre" id="form-titre">Nouveau produit</div>
+      <div class="barre-titre" id="form-titre">Nouvelle bouteille</div>
       <button class="btn-texte fort" id="btn-form-enregistrer" data-action="form-enregistrer">Enregistrer</button>
     </header>
     <div class="form-defile">
@@ -129,9 +147,9 @@
 <!-- CARNET -->
 <section id="ecran-carnet" class="ecran ecran-carnet">
   <header class="barre">
+    <button class="btn-texte" data-action="accueil"><span data-icone="retour"></span>Accueil</button>
+    <div class="barre-titre" id="liste-titre">Mes vins</div>
     <span class="barre-espace"></span>
-    <div class="barre-titre" id="liste-titre">Mon carnet</div>
-    <button class="btn-icone" data-action="aller-reglages" aria-label="Réglages et sauvegarde"><span data-icone="reglages"></span></button>
   </header>
   <div class="carnet-outils">
     <p id="liste-resume" class="liste-resume" hidden></p>
@@ -143,6 +161,10 @@
     <div id="rappel-sauvegarde"></div>
     <ul id="liste" class="liste"></ul>
     <div id="liste-bas" class="liste-bas"></div>
+  </div>
+  <div class="vins-bas">
+    <button class="btn-scan-rond" data-action="aller-scan" aria-label="Scanner une bouteille"><span data-icone="camera"></span></button>
+    <button id="btn-bascule-vue" class="btn btn-plein btn-bascule" data-action="basculer-vue"></button>
   </div>
 </section>
 
@@ -167,13 +189,6 @@
   <div id="reglages-contenu" class="reglages-defile"></div>
   <input id="input-import" type="file" accept="application/json,.json" hidden>
 </section>
-
-<nav id="onglets" class="onglets" aria-label="Navigation">
-  <button class="onglet o-scan" data-action="onglet" data-o="scan"><span data-icone="camera"></span><span>Scanner</span></button>
-  <button class="onglet o-carnet" data-action="onglet" data-o="carnet"><span data-icone="carnet"></span><span>Carnet</span></button>
-  <button class="onglet o-cellier" data-action="onglet" data-o="cellier"><span data-icone="verre"></span><span>Cellier</span></button>
-  <button class="onglet o-trouver" data-action="onglet" data-o="trouver"><span data-icone="cible"></span><span>À trouver</span></button>
-</nav>
 
 <div id="feuille" class="feuille" hidden><div class="feuille-boite" id="feuille-boite"></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
