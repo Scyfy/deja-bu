@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -16,6 +16,8 @@ const VERDICTS = {
 const ORDRE = ['aime', 'correct', 'pas_aime'];
 const ONGLETS = { carnet: 'Carnet', cellier: 'Cellier', trouver: 'À trouver' };
 const CATEGORIES = { vin: 'Vin', biere: 'Bière', cidre: 'Cidre', autre: 'Autre' };
+const COULEURS = { rouge: 'Rouge', blanc: 'Blanc', rose: 'Rosé', bulles: 'Bulles' };
+const boutonsCouleur = (courante, action) => Object.entries(COULEURS).map(([k, l]) => `<button class="couleur c-${k}${k === courante ? ' choisie' : ''}" data-action="${action}" data-c="${k}"><span class="pastille-couleur"></span>${l}</button>`).join('');
 
 const S = (d, plein) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="${plein ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONES = {
@@ -332,7 +334,7 @@ async function chercherQuoiOuvrir(menu) {
       modele: PREF.get('modeleIA', ia.MODELE_DEFAUT),
       menu,
       bouteilles: maison.map(p => ({
-        nom: p.nom, producteur: p.producteur, millesime: p.millesime, categorie: CATEGORIES[p.categorie] || 'Vin',
+        nom: p.nom, producteur: p.producteur, millesime: p.millesime, categorie: [CATEGORIES[p.categorie] || 'Vin', COULEURS[p.couleur] ? COULEURS[p.couleur].toLowerCase() : ''].filter(Boolean).join(' '),
         verdict: goutee(p) ? VERDICTS[p.verdict].mot : 'pas encore goûtée', quantite: p.maison,
         description: p.description, accords: p.accords, service: texteService(p.service),
       })),
@@ -571,6 +573,7 @@ function ouvrirForm({ source, code = null, produit = null }) {
     description: modif ? produit.description || '' : '',
     accords: modif ? produit.accords || '' : '',
     categorie: modif ? produit.categorie || 'vin' : PREF.get('categorie', 'vin'),
+    couleur: modif ? produit.couleur || '' : '',
     verdict: modif ? produit.verdict : null,
     photo: null,
     vignette: modif ? produit.vignette || null : null,
@@ -598,6 +601,7 @@ function remplirForm() {
   $('#f-description').value = f.description;
   $('#f-accords').value = f.accords;
   $('#f-categorie').value = f.categorie;
+  majCouleursForm();
   $('#f-nom').closest('.champ').classList.remove('erreur');
   $('#form-plus').open = f.mode === 'modifier';
   $('#btn-form-enregistrer').hidden = f.mode !== 'modifier';
@@ -643,6 +647,14 @@ function majBoutonsForm() {
   if (cellier) el.querySelector('.rangement').style.gridTemplateColumns = '1fr';
 }
 
+function majCouleursForm() {
+  const f = etat.form;
+  const el = $('#form-couleurs');
+  if (!f || f.categorie !== 'vin') { el.innerHTML = ''; el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = boutonsCouleur(f.couleur, 'form-couleur');
+}
+
 function majVignetteForm() {
   const f = etat.form;
   $('#form-vignette').innerHTML = f.vignette ? `<img src="${esc(f.vignette)}" alt="">` : `<span>${ico('camera')}Photo</span>`;
@@ -652,7 +664,9 @@ function majSuggestions() {
   const f = etat.form;
   const el = $('#form-ocr');
   if (!f) { el.innerHTML = ''; return; }
-  if (f.ocrEtat === 'lecture') el.innerHTML = '<span class="etat">Lecture de l\'étiquette…</span>';
+  if (f.ocrEtat === 'ia') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Claude lit l'étiquette…</span>`;
+  else if (f.ocrEtat === 'ia-ok') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Lu par Claude : vérifie, puis ton verdict.</span>`;
+  else if (f.ocrEtat === 'lecture') el.innerHTML = '<span class="etat">Lecture de l\'étiquette…</span>';
   else if (f.ocrEtat === 'rien') el.innerHTML = '<span class="etat">Rien de lisible sur la photo : tape le nom.</span>';
   else if (f.ocrEtat === 'erreur') el.innerHTML = '<span class="etat">Lecture indisponible : tape le nom.</span>';
   else if (f.ocrEtat === 'ok') {
@@ -732,7 +746,35 @@ async function recevoirPhoto(source) {
   f.vignette = vig;
   majVignetteForm();
   majPhotoEtape();
-  if (!PREF.get('ocr', true)) return;
+  const cle = PREF.get('cleIA', '');
+  if (cle && PREF.get('lectureIA', true) && navigator.onLine) {
+    f.ocrEtat = 'ia';
+    majSuggestions();
+    try {
+      const lu = await ia.lireEtiquette({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), photo: { donnees: await blob.arrayBuffer(), type: blob.type } });
+      if (etat.form !== f || f.jeton !== jeton) return;
+      if (lu.nom) {
+        // On ne touche jamais à ce que tu as déjà tapé.
+        const remplir = (champ, cleF, v) => { if (v && !$(champ).value.trim()) { $(champ).value = v; f[cleF] = v; } };
+        remplir('#f-nom', 'nom', lu.nom);
+        remplir('#f-producteur', 'producteur', lu.producteur);
+        remplir('#f-millesime', 'millesime', lu.millesime);
+        if (lu.categorie && f.mode === 'creer') { f.categorie = lu.categorie; $('#f-categorie').value = lu.categorie; }
+        if (lu.couleur && !f.couleur) f.couleur = lu.couleur;
+        $('#f-nom').closest('.champ').classList.remove('erreur');
+        f.ocrEtat = 'ia-ok';
+        majSuggestions();
+        majCouleursForm();
+        majLiens();
+        if (document.activeElement === $('#f-nom')) $('#f-nom').blur();
+        return;
+      }
+    } catch (e) {
+      console.warn('Lecture par Claude', e);
+    }
+    if (etat.form !== f || f.jeton !== jeton) return;
+  }
+  if (!PREF.get('ocr', true)) { f.ocrEtat = 'aucun'; majSuggestions(); return; }
   f.ocrEtat = 'lecture';
   f.suggestions = [];
   majSuggestions();
@@ -772,7 +814,7 @@ async function enregistrerForm(verdict, ou = null) {
     if (f.mode === 'creer') {
       const p = {
         id: uid(), nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie,
-        description: f.description, descriptionIA: false, accords: f.accords,
+        description: f.description, descriptionIA: false, accords: f.accords, couleur: f.couleur || '',
         verdict, codes: f.code ? [f.code] : [], photoId: null, vignette: null,
         creeLe: t, majLe: t, verdictLe: verdict ? t : null, historique: verdict ? [{ d: t, v: verdict }] : [],
       };
@@ -789,7 +831,7 @@ async function enregistrerForm(verdict, ou = null) {
       if (!p) { etat.form = null; aller('carnet'); return; }
       if ((p.description || '') !== f.description) { p.descriptionIA = false; delete p.descriptionSourcee; }
       if ((p.accords || '') !== f.accords) { delete p.accordsSources; if (f.accords) p.accordsCorriges = true; else delete p.accordsCorriges; }
-      Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, accords: f.accords, categorie: f.categorie, majLe: t });
+      Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, accords: f.accords, categorie: f.categorie, couleur: f.couleur || '', majLe: t });
       if (verdict) changerVerdict(p, verdict); else retirerVerdict(p);
       const photos = [];
       if (f.photo) { p.photoId = p.photoId || p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
@@ -833,7 +875,7 @@ async function lierAuProduit(id) {
 
 // ---------- Rendu : carnet ----------
 function texteRecherche(p) {
-  return norm([p.nom, p.producteur, p.note, p.description, p.accords, p.millesime, CATEGORIES[p.categorie], (p.codes || []).join(' ')].join(' '));
+  return norm([p.nom, p.producteur, p.note, p.description, p.accords, p.millesime, CATEGORIES[p.categorie], COULEURS[p.couleur], (p.codes || []).join(' ')].join(' '));
 }
 
 function filtrerTexte() {
@@ -880,6 +922,7 @@ function majFiltres() {
 }
 
 function ligneListe(p, sous, avecPastille = true) {
+  sous = [COULEURS[p.couleur] || '', ...sous];
   return `<li><button class="ligne" data-action="ouvrir-fiche" data-id="${esc(p.id)}">${vignette(p)}
       <span class="ligne-texte"><span class="ligne-nom${p.nom ? '' : ' sans'}">${esc(nomDe(p))}</span><br><span class="ligne-sous">${sous.filter(Boolean).map(esc).join(' · ')}</span></span>
       ${avecPastille ? pastille(p) : ''}</button></li>`;
@@ -915,13 +958,13 @@ function majListe() {
   if (o === 'trouver') {
     el.innerHTML = liste.sort(recents).map(p => {
       const sous = [p.producteur, p.millesime, note(p)];
-      return ligneListe(p, sous.some(Boolean) ? sous : [`Ajouté le ${dateCourte(p.creeLe)}`], goutee(p));
+      return ligneListe(p, sous.some(Boolean) || p.couleur ? sous : [`Ajouté le ${dateCourte(p.creeLe)}`], goutee(p));
     }).join('');
     return;
   }
   el.innerHTML = liste.sort(recents).map(p => {
     const sous = [aMaison(p) ? `${p.maison} au cellier` : '', p.producteur, p.millesime, note(p)];
-    return ligneListe(p, sous.some(Boolean) ? sous : [p.codes && p.codes.length ? '' : 'Sans code-barres']);
+    return ligneListe(p, sous.some(Boolean) || p.couleur ? sous : [p.codes && p.codes.length ? '' : 'Sans code-barres']);
   }).join('');
 }
 
@@ -953,13 +996,14 @@ function rendreFiche() {
   const brouillon = zone ? zone.value : null;
   $('#fiche-retour-texte').textContent = etat.retourFiche === 'verdict' ? 'Verdict' : ONGLETS[etat.onglet];
   if (!p) { el.innerHTML = ''; return; }
-  const sous = [p.producteur, p.millesime, CATEGORIES[p.categorie]].filter(Boolean).map(esc).join(' · ');
+  const sous = [p.categorie === 'vin' ? '' : CATEGORIES[p.categorie], p.producteur, p.millesime].filter(Boolean).map(esc).join(' · ');
   const hist = [...(p.historique || [])].reverse().map(h => `<li>${VERDICTS[h.v] ? VERDICTS[h.v].mot : esc(h.v)} · ${dateCourte(h.d)}</li>`).join('');
   el.innerHTML = `
     <div class="fiche-photo">${p.photoId ? '<img id="fiche-img" alt="Photo de l\'étiquette">' : `<label for="input-photo-fiche" class="ajouter">${ico('camera')}Ajouter une photo</label>`}</div>
     ${p.photoId ? '<div class="photo-actions-fiche"><label for="input-photo-fiche" class="btn-texte">Changer la photo</label></div>' : ''}
     <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
     <p class="fiche-sous">${sous || '&nbsp;'}</p>
+    ${p.categorie === 'vin' || !p.categorie ? `<div class="couleurs fiche-couleurs">${boutonsCouleur(p.couleur, 'fiche-couleur')}</div>` : ''}
     ${goutee(p) ? '' : '<p class="etiquette-statut">Pas encore goûtée. Ton verdict, une fois goûtée :</p>'}
     <div class="verdicts trois${goutee(p) ? ' selecteur' : ''}">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
     ${goutee(p) ? '<div class="rangee-petite" style="margin:8px 0 4px"><button class="btn-texte" data-action="fiche-sans-verdict">Pas encore goûtée? Retirer le verdict</button></div>' : ''}
@@ -1147,18 +1191,19 @@ function rendreReglages() {
       ${ocrPret || !ocrActif ? '' : '<button class="btn btn-contour" data-action="ocr-telecharger">Télécharger maintenant</button>'}
     </div>
     <div class="bloc" id="r-ia">
-      <h2>Description par l'IA</h2>
-      <p>Facultatif. Sur une fiche, Claude peut chercher une description du vin, cinq accords mets-vins, et comment le servir et le garder, sources à l'appui. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
+      <h2>Claude (IA)</h2>
+      <p>Facultatif. Claude peut lire l'étiquette à ta place quand tu photographies une nouvelle bouteille. Sur une fiche, il peut chercher une description du vin, cinq accords mets-vins, et comment le servir et le garder, sources à l'appui. Il faut une clé de l'API Claude (Console de Claude, payée à l'usage). La clé reste dans ce téléphone et Déjà bu l'envoie seulement à Claude.</p>
       ${cleIA ? `<div class="ligne-reglage"><span>Clé enregistrée</span><span>se termine par ${esc(cleIA.slice(-4))}</span></div>
         <button class="btn btn-contour" data-action="ia-tester">Tester la clé</button>
         <button class="btn-texte btn-danger" style="justify-content:center" data-action="ia-cle-effacer">Retirer la clé de ce téléphone</button>`
       : `<input id="r-cle" class="champ-cle" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Colle ta clé ici (sk-ant-…)">
         <button class="btn btn-plein" data-action="ia-cle-enregistrer">Enregistrer la clé</button>`}
+      <label class="bascule"><span>Claude lit l'étiquette et remplit le nom (moins de 1 ¢ par photo)</span><input type="checkbox" id="r-lecture-ia"${PREF.get('lectureIA', true) ? ' checked' : ''}></label>
       <select id="r-modele">${Object.entries(ia.MODELES).map(([id, l]) => `<option value="${id}"${id === modeleIA ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
     </div>
     <div class="bloc">
       <h2>À propos</h2>
-      <p>Déjà bu ${VERSION}. Aucun compte, aucun serveur : tes verdicts, tes notes et tes photos restent dans ce téléphone. Seule exception, quand tu le demandes : le nom, le millésime et la photo de l'étiquette partent à Claude pour la description et les accords. Pour les 18 ans et plus.</p>
+      <p>Déjà bu ${VERSION}. Aucun compte, aucun serveur : tes verdicts, tes notes et tes photos restent dans ce téléphone. Seule exception, si tu as mis ta clé Claude : la photo de l'étiquette, le nom et le millésime partent à Claude pour lire l'étiquette, la description et les accords. Pour les 18 ans et plus.</p>
       <button class="btn btn-contour" data-action="maj-verifier">Chercher une mise à jour</button>
     </div>`;
   (async () => {
@@ -1240,9 +1285,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'sources_accords', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'couleur', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'sources_accords', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, COULEURS[p.couleur] || '', p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1402,7 +1447,7 @@ const ACTIONS = {
     const image = scan.capturerImage();
     if (!image) { toast("L'image n'est pas prête : réessaie."); return; }
     setEtape('saisie');
-    $('#f-nom').focus();
+    if (!(PREF.get('cleIA', '') && PREF.get('lectureIA', true) && navigator.onLine)) $('#f-nom').focus();
     recevoirPhoto(image);
   },
   'form-sans-photo': () => { setEtape('saisie'); $('#f-nom').focus(); },
@@ -1416,6 +1461,15 @@ const ACTIONS = {
     if (!f) return;
     if (f.mode === 'modifier') { f.verdict = f.verdict === el.dataset.verdict ? null : el.dataset.verdict; majBoutonsForm(); return; }
     await enregistrerForm(el.dataset.verdict);
+  },
+  'form-couleur': el => { const f = etat.form; if (!f) return; f.couleur = f.couleur === el.dataset.c ? '' : el.dataset.c; majCouleursForm(); },
+  'fiche-couleur': async el => {
+    const p = etat.parId.get(etat.courant);
+    if (!p) return;
+    p.couleur = p.couleur === el.dataset.c ? '' : el.dataset.c;
+    p.majLe = maintenant();
+    await persister(p);
+    rendreFiche();
   },
   'form-enregistrer': async () => { if (etat.form) await enregistrerForm(etat.form.verdict); },
   'form-ranger': async el => { if (etat.form && etat.form.mode === 'creer') await enregistrerForm(null, el.dataset.ou); },
@@ -1771,6 +1825,7 @@ function brancher() {
   for (const k of ['producteur', 'millesime', 'note', 'description', 'accords', 'categorie']) {
     $('#f-' + k).addEventListener('input', e => { if (etat.form) etat.form[k] = e.target.value; });
   }
+  $('#f-categorie').addEventListener('change', e => { if (etat.form) { etat.form.categorie = e.target.value; majCouleursForm(); } });
   $('#f-nom').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'nom'; });
   $('#f-producteur').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'producteur'; });
   for (const id of ['#f-nom', '#f-producteur', '#f-millesime']) {
@@ -1820,6 +1875,9 @@ function brancher() {
     } else if (e.target.id === 'r-modele') {
       PREF.set('modeleIA', e.target.value);
       toast('Modèle choisi.');
+    } else if (e.target.id === 'r-lecture-ia') {
+      PREF.set('lectureIA', e.target.checked);
+      toast(e.target.checked ? 'Claude lira les étiquettes.' : 'Lecture par Claude coupée.');
     } else if (e.target.id === 'r-ocr') {
       PREF.set('ocr', e.target.checked);
       rendreReglages();

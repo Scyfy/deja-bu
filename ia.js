@@ -8,6 +8,8 @@ export const MODELES = {
   'claude-haiku-5-5': 'Haiku 5.5 : économique, un peu moins précis',
 };
 export const MODELE_DEFAUT = 'claude-sonnet-5-5';
+const COULEUR_MOT = { rouge: 'rouge', blanc: 'blanc', rose: 'rosé', bulles: 'mousseux (bulles)' };
+const ligneCouleur = p => (COULEUR_MOT[p.couleur] ? `Couleur : ${COULEUR_MOT[p.couleur]}` : '');
 
 function versBase64(buffer) {
   const octets = new Uint8Array(buffer);
@@ -157,6 +159,7 @@ export async function decrire({ cle, modele, produit, photo }) {
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
     produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
     `Catégorie : ${produit.categorie || 'vin'}`,
+    ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
     image ? 'La photo est celle de l\'étiquette : sers-t\'en pour bien identifier le vin.' : '',
   ].filter(Boolean);
@@ -199,6 +202,7 @@ export async function accords({ cle, modele, produit, photo }) {
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
     produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
     `Catégorie : ${produit.categorie || 'vin'}`,
+    ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
     produit.description ? `Description du produit : ${produit.description}` : '',
   ].filter(Boolean);
@@ -233,6 +237,7 @@ export async function service({ cle, modele, produit }) {
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
     produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
     `Catégorie : ${produit.categorie || 'vin'}`,
+    ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
     produit.description ? `Ce qu'on sait déjà : ${produit.description}` : '',
   ].filter(Boolean);
@@ -287,6 +292,40 @@ export async function chasse({ cle, modele, plat, image }) {
     nom: sansTirets(String(r.nom || '')).slice(0, 80),
     note: notes.includes(r.note) ? r.note : 'inconnu',
     raison: sansTirets(String(r.raison || '')).slice(0, 160),
+  };
+}
+
+// ---------- Lecture de l'étiquette : nom, producteur, millésime, couleur ----------
+const SYSTEME_ETIQUETTE = `Tu lis l'étiquette d'une bouteille photographiée pour remplir un carnet de dégustation.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"nom": "...", "producteur": "...", "millesime": "...", "couleur": "rouge", "categorie": "vin"}
+« nom » : le nom sous lequel on retrouverait cette bouteille à la SAQ, en casse normale (pas tout en majuscules) : le château ou le domaine, puis la cuvée s'il y en a une, sans le millésime ni la couleur. « producteur » : la maison, le domaine ou le négociant, s'il est écrit et différent du nom; sinon "". « millesime » : l'année sur l'étiquette, ou "". « couleur » : "rouge", "blanc", "rose" ou "bulles" (mousseux, champagne, crémant), selon l'étiquette, l'appellation et la couleur du vin ou de la bouteille; "" si tu ne peux pas savoir. « categorie » : "vin", "biere", "cidre" ou "autre".
+Ne devine jamais ce que tu ne lis pas : mets "". N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Lit l'étiquette sur la photo. photo : { donnees: ArrayBuffer, type }. Renvoie { nom, producteur, millesime, couleur, categorie }. */
+export async function lireEtiquette({ cle, modele, photo }) {
+  const image = await photoPourIa(photo);
+  if (!image) throw new Error('Photo illisible.');
+  const texte = await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 400,
+    system: SYSTEME_ETIQUETTE,
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+      { type: 'text', text: 'Lis cette étiquette.' },
+    ] }],
+  });
+  const m = texte.match(/\{[\s\S]*\}/);
+  let o = null;
+  try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+  if (!o) throw new Error("Claude n'a pas pu lire l'étiquette.");
+  const propre = (v, n) => sansTirets(String(v || '')).slice(0, n);
+  return {
+    nom: propre(o.nom, 80),
+    producteur: propre(o.producteur, 80),
+    millesime: (String(o.millesime || '').match(/\b(19|20)\d{2}\b/) || [''])[0],
+    couleur: COULEUR_MOT[o.couleur] ? o.couleur : '',
+    categorie: ['vin', 'biere', 'cidre', 'autre'].includes(o.categorie) ? o.categorie : '',
   };
 }
 

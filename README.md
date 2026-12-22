@@ -8,6 +8,8 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 - Verdict en un tap : Aimé, Correct, Pas aimé. Le verdict ne range rien : il dit ce que tu en as pensé.
 - Description (IA) cherchée sur le web (producteur, SAQ, critiques), résumée et sourcée, comme Service et garde.
 - Accords (IA) hybrides : ce que suggèrent le producteur et la SAQ pour ce vin, adapté aux plats d'ici et complété par Claude; les lignes sourcées portent un numéro.
+- Lecture de l'étiquette par Claude (avec la clé) : nom, producteur, millésime et couleur remplis à partir de la photo. Sinon, lecture locale des mots de l'étiquette.
+- Couleur du vin (Rouge, Blanc, Rosé, Bulles) au formulaire et sur la fiche.
 - Trois onglets : Carnet (ce que tu as goûté), Cellier (ce qui est à la maison, jamais goûtées et déjà goûtées), À trouver (tes envies, jamais une bouteille que tu as). « J'en ouvre une » retire une bouteille du cellier et demande le verdict si elle n'avait jamais été goûtée.
 - Produit inconnu : photo de l'étiquette, nom confirmé (mots lus sur la photo, sur le téléphone), puis verdict.
 - Listes, recherche par nom, mode rafale, ajout de mémoire, export et import.

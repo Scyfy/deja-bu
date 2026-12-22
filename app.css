@@ -410,3 +410,16 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .verdict-bas .rangement .btn-ranger.choisi { background: #ffffff38; }
 .fiche-description.estime { border-color: var(--correct); }
 .fiche-description .renvoi a { margin-left: 1px; }
+
+/* ---------- Couleur du vin ---------- */
+.couleurs { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; }
+.couleur { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--ligne); background: var(--surface); font-size: 15px; font-weight: 600; color: var(--texte-doux); }
+.couleur.choisie { color: #fff; border-color: #fff; background: var(--surface-2); }
+.pastille-couleur { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #ffffff40; }
+.c-rouge .pastille-couleur { background: #8e1b2f; }
+.c-blanc .pastille-couleur { background: #efe0a2; }
+.c-rose .pastille-couleur { background: #f2a3b3; }
+.c-bulles .pastille-couleur { background: radial-gradient(circle at 35% 35%, #fff 0 18%, #f4e7b0 19%); }
+.fiche-couleurs { margin: -4px 0 14px; }
+.suggestions .lecture-ia { display: inline-flex; align-items: center; gap: 6px; color: var(--texte); }
+.suggestions .lecture-ia svg { width: 18px; height: 18px; color: var(--vin-clair); }
