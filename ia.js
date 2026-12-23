@@ -461,10 +461,10 @@ export async function degustation({ cle, modele, produit, photo }) {
 }
 
 // ---------- Reçu de la SAQ en photo ----------
-const SYSTEME_RECU = `Tu lis la photo d'un reçu de caisse de la SAQ (Société des alcools du Québec) pour remplir le cellier d'un amateur de vin.
+const SYSTEME_RECU = `Tu lis la photo d'un reçu de la SAQ (Société des alcools du Québec), ou la capture d'écran d'un reçu ou d'une commande en ligne, pour remplir le cellier d'un amateur de vin.
 Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
-{"articles": [{"nom": "...", "codeSAQ": "...", "quantite": 1, "prix": "...", "couleur": "rouge", "categorie": "vin"}]}
-Un article par produit acheté (additionne les quantités d'un même produit). « nom » : le nom du produit en casse normale, en développant les abréviations du reçu seulement si tu es sûr; sinon garde-les. « codeSAQ » : le code du produit imprimé sur le reçu (souvent 5 à 8 chiffres), ou "". « quantite » : un entier. « prix » : le prix unitaire tel qu'imprimé, ou "". « couleur » : "rouge", "blanc", "rose", "bulles" ou "" si tu ne sais pas. « categorie » : "vin", "biere", "cidre" ou "autre".
+{"articles": [{"nom": "...", "codeSAQ": "...", "quantite": 1, "prix": "...", "millesime": "", "couleur": "rouge", "categorie": "vin"}]}
+Un article par produit acheté (additionne les quantités d'un même produit). « nom » : le nom du produit en casse normale, en développant les abréviations du reçu seulement si tu es sûr; sinon garde-les. « codeSAQ » : le code du produit imprimé sur le reçu (souvent 5 à 8 chiffres), ou "". « quantite » : un entier. « prix » : le prix unitaire tel qu'imprimé, ou "". « millesime » : l'année du vin seulement si elle est écrite à côté de ce produit (pas la date d'achat), sinon "". « couleur » : "rouge", "blanc", "rose", "bulles" ou "" si tu ne sais pas. « categorie » : "vin", "biere", "cidre" ou "autre".
 Ignore les sacs, les consignes, les rabais, les taxes, les totaux et les lignes de paiement. Si la photo n'est pas un reçu lisible, réponds {"articles": []}. N'invente jamais un article. N'utilise jamais le tiret long ni le demi-tiret.`;
 
 /** Lit un reçu SAQ. photo : { donnees, type }. Renvoie [{ nom, codeSAQ, quantite, prix, couleur, categorie }]. */
@@ -489,6 +489,7 @@ export async function lireRecu({ cle, modele, photo }) {
     codeSAQ: (String(a.codeSAQ || '').match(/\d{4,9}/) || [''])[0],
     quantite: Math.max(1, Math.min(48, parseInt(a.quantite, 10) || 1)),
     prix: String(a.prix || '').slice(0, 12),
+    millesime: anneeValide(a.millesime),
     couleur: COULEUR_MOT[a.couleur] ? a.couleur : '',
     categorie: ['vin', 'biere', 'cidre', 'autre'].includes(a.categorie) ? a.categorie : 'vin',
   })).filter(a => a.nom);

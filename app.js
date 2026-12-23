@@ -5,7 +5,7 @@ import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 import * as dictee from './dictee.js';
 
-const VERSION = '0.14.0';
+const VERSION = '0.14.1';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -1900,8 +1900,8 @@ async function lireRecu(fichier) {
   }
   const n = articles.reduce((s, x) => s + x.quantite, 0);
   feuille(`<h2>Reçu de la SAQ</h2><p>${bouteilles(n)} trouvée${n > 1 ? 's' : ''}. Décoche ce qui n'est pas pour ton cellier.</p>
-    ${articles.some(x => x.categorie === 'vin') ? '<p class="petit">Le reçu ne dit pas l\'année : écris-la si tu as la bouteille devant toi, la garde sera plus juste.</p>' : ''}
-    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label>${x.categorie === 'vin' ? `<input class="recu-annee" name="a${i}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Année" aria-label="Année de ${esc(x.nom)}">` : ''}</li>`).join('')}</ul>
+    ${articles.some(x => x.categorie === 'vin') ? '<p class="petit">Le reçu ne dit presque jamais l\'année : écris-la si tu as la bouteille devant toi, la garde sera plus juste.</p>' : ''}
+    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label>${x.categorie === 'vin' ? `<input class="recu-annee" name="a${i}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Année" value="${esc(x.millesime)}" aria-label="Année de ${esc(x.nom)}">` : ''}</li>`).join('')}</ul>
     <button class="btn btn-plein" data-feuille="ajouter">${ico('verre')}Ajouter au cellier</button>
     ${ficheAutoActive() ? `<p class="petit">Claude préparera ensuite la fiche de chaque nouvelle bouteille, une à la fois${coutMoyen() ? ` (${coutMoyen()} chacune)` : ''}.</p>` : ''}
     <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
@@ -2001,6 +2001,7 @@ const ACTIONS = {
     };
     feuille(`<h2>Plusieurs bouteilles</h2>
       ${PREF.get('cleIA', '') ? `<button class="btn btn-plein" data-feuille="recu">${ico('camera')}Photo de mon reçu de la SAQ</button>
+      <button class="btn-texte" style="justify-content:center" data-feuille="album">Choisir une photo déjà prise</button>
       <p class="petit">Toutes les bouteilles du reçu entrent au cellier d'un coup.</p>` : ''}
       <button class="btn btn-plein" data-feuille="cellier">${ico('verre')}Compter les bouteilles de ma cave</button>
       <p class="petit">Chaque bouteille scannée compte pour une au cellier. Deux bouteilles pareilles : scanne-la deux fois, à quelques secondes d'intervalle.</p>
@@ -2010,6 +2011,7 @@ const ACTIONS = {
       carnet: () => lancer(false),
       cellier: () => lancer(true),
       recu: () => $('#input-recu').click(),
+      album: () => $('#input-recu-album').click(),
     });
   },
   'memoire': () => ouvrirForm({ source: etat.ecran === 'carnet' ? 'carnet' : etat.ecran === 'accueil' ? 'accueil' : 'memoire' }),
@@ -2519,6 +2521,7 @@ function brancher() {
   });
   surFichier('#input-import', importer);
   surFichier('#input-recu', lireRecu);
+  surFichier('#input-recu-album', lireRecu);
 
   $('#reglages-contenu').addEventListener('change', async e => {
     if (e.target.id === 'r-camera') {
