@@ -273,15 +273,25 @@ export async function canevasEnBase64(canevas, max = 1000) {
   return versBase64(await blob.arrayBuffer());
 }
 
-/** Juge l'accord entre la bouteille photographiée et le plat. Renvoie { nom, note, raison }. */
-export async function chasse({ cle, modele, plat, image }) {
+const SYSTEME_CHASSE_GOUT = `Tu aides quelqu'un, debout dans une succursale de la SAQ ou chez un marchand de vin, à trouver une bouteille qui plaira à une personne précise, d'après son portrait de goût.
+On te montre la photo d'une bouteille, souvent la contre-étiquette, prise au moment où le code-barres a été lu.
+Identifie le vin si tu peux (producteur, cuvée, appellation, couleur, style), puis juge s'il correspond au goût décrit. Si c'est un vin que la personne a déjà aimé ou pas aimé, dis-le.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"nom": "...", "note": "bon", "raison": "..."}
+« note » vaut "bon" (devrait lui plaire), "possible" (peut-être), "eviter" (ne correspond pas à son goût) ou "inconnu" (la photo ne permet de savoir ni quel vin c'est, ni sa couleur, ni son style).
+« nom » : le nom du vin tel qu'on le dirait (producteur et cuvée), ou "" si tu ne le sais pas.
+« raison » : une phrase de moins de 15 mots, en français du Québec, qui relie le vin à ce goût (ou, pour "inconnu", ce qu'il faudrait montrer).
+N'invente pas un nom que tu ne lis pas. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Juge la bouteille photographiée pour un plat, ou pour un portrait de goût. Renvoie { nom, note, raison }. */
+export async function chasse({ cle, modele, plat, gout, image }) {
   const texte = await appeler(cle, {
     model: modele || MODELE_DEFAUT,
     max_tokens: 600,
-    system: SYSTEME_CHASSE,
+    system: gout ? SYSTEME_CHASSE_GOUT : SYSTEME_CHASSE,
     messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-      { type: 'text', text: `Plat : ${plat}` },
+      { type: 'text', text: gout ? `Portrait de goût :\n${gout}` : `Plat : ${plat}` },
     ] }],
   });
   const m = texte.match(/\{[\s\S]*\}/);
@@ -485,6 +495,50 @@ export async function accordPlat({ cle, produit, plat }) {
   try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
   if (!o) return { note: 'possible', texte: sansTirets(texte).slice(0, 300) };
   return { note: ['bon', 'possible', 'eviter'].includes(o.note) ? o.note : 'possible', texte: sansTirets(String(o.texte || '')).slice(0, 400) };
+}
+
+// ---------- Avis dicté : le texte au propre, et l'avis deviné ----------
+const SYSTEME_AVIS = `Un amateur de vin québécois vient de dicter à voix haute ce qu'il pense d'une bouteille.
+Remets son texte au propre (erreurs de dictée évidentes, noms de cépages ou de régions, ponctuation), sans rien ajouter ni résumer, en gardant ses mots et son ton. Puis devine son avis global.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"texte": "...", "avis": "aime"}
+« avis » vaut "aime" (il l'a aimé), "correct" (correct, sans plus, ou partagé), "pas_aime" (il ne l'a pas aimé) ou "" si on ne peut pas savoir. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+export async function analyserAvis({ cle, produit, texte }) {
+  const t = await appeler(cle, {
+    model: MODELE_RAPIDE,
+    max_tokens: 1200,
+    system: SYSTEME_AVIS,
+    messages: [{ role: 'user', content: `Vin : ${produit && produit.nom ? produit.nom : '(inconnu)'}\nCe qu'il a dit : ${texte}` }],
+  });
+  const m = t.match(/\{[\s\S]*\}/);
+  let o = null;
+  try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+  if (!o) return { texte: sansTirets(texte), avis: '' };
+  return { texte: sansTirets(String(o.texte || texte)).slice(0, 2000), avis: ['aime', 'correct', 'pas_aime'].includes(o.avis) ? o.avis : '' };
+}
+
+// ---------- Portrait de goût ----------
+const SYSTEME_PORTRAIT = `Tu brosses le portrait de goût d'un amateur de vin québécois, à partir de son carnet : les vins qu'il a goûtés, son avis (Aimé, Correct, Pas aimé), ses impressions et une courte description de chaque vin.
+Cherche ce qui revient : couleurs, régions, cépages, styles (léger ou corsé, fruité ou boisé, sec ou rond, acidité, tanins, sucre), gammes de prix si on les voit. Appuie-toi autant sur ce qu'il n'aime pas que sur ce qu'il aime. Ne conclus rien que les vins ne montrent pas, et dis-le quand un trait repose sur peu de vins. Si ça aide, situe aussi ses goûts dans les pastilles de goût de la SAQ que tout le monde connaît ici (par exemple « Fruité et léger » ou « Aromatique et charnu » pour les rouges, « Fruité et vif » ou « Aromatique et rond » pour les blancs), en le présentant comme une estimation.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"portrait": "...", "aime": ["...", "..."], "evite": ["...", "..."]}
+« portrait » : trois ou quatre phrases chaleureuses en français du Québec, au « tu ». « aime » : trois à six traits courts (quatre mots au plus chacun) de ce qu'il aime. « evite » : deux à cinq traits courts de ce qu'il aime moins. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+export async function portraitGout({ cle, modele, vins }) {
+  const lignes = vins.map(v => `- ${v.nom}${v.details ? ` (${v.details})` : ''} : ${v.avis}${v.impressions ? `. Impressions : ${v.impressions}` : ''}${v.description ? `. Le vin : ${v.description}` : ''}`);
+  const t = await appeler(cle, {
+    model: modele || MODELE_DEFAUT,
+    max_tokens: 1500,
+    system: SYSTEME_PORTRAIT,
+    messages: [{ role: 'user', content: `Mon carnet (${vins.length} vins) :\n${lignes.join('\n')}` }],
+  });
+  const m = t.match(/\{[\s\S]*\}/);
+  let o = null;
+  try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+  if (!o || !o.portrait) throw new Error("Claude n'a pas pu brosser le portrait : réessaie.");
+  const liste = x => (Array.isArray(x) ? x : []).map(y => sansTirets(String(y)).slice(0, 40)).filter(Boolean).slice(0, 6);
+  return { portrait: sansTirets(String(o.portrait)).slice(0, 900), aime: liste(o.aime), evite: liste(o.evite) };
 }
 
 // ---------- J'ouvre quoi ce soir? ----------

@@ -479,3 +479,21 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .liste-recu span { display: flex; flex-direction: column; gap: 2px; }
 .liste-recu small { color: var(--texte-doux); font-size: 14px; }
 .lien-saq { margin: 2px 0 6px; text-decoration: none; }
+
+/* ---------- v0.13 : micro, mon goût, goûts partagés ---------- */
+.btn-micro { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 54px; border-radius: 16px; border: 2px dashed var(--vin-clair); background: transparent; color: var(--texte); font-size: 17px; font-weight: 650; margin: 0 0 10px; }
+.btn-micro svg { width: 24px; height: 24px; color: var(--vin-clair); }
+.verdict-bas .btn-micro { border-color: #ffffff80; color: inherit; }
+.verdict-bas .btn-micro svg { color: inherit; }
+.btn-verdict.propose { outline: 3px solid #fff; outline-offset: 2px; animation: pulse-propose 1.4s ease-in-out infinite; }
+@keyframes pulse-propose { 50% { outline-color: #ffffff40; } }
+.traits { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.traits b { width: 100%; font-size: 14px; color: var(--texte-doux); }
+.trait { padding: 5px 10px; border-radius: 99px; background: #1f5a3a; color: #dff5e7; font-size: 14px; }
+.traits.moins .trait { background: #5a1f28; color: #f7dfe3; }
+.titre-gout { display: flex; align-items: center; gap: 6px; margin: 12px 0 4px; font-size: 16px; }
+.titre-gout svg { width: 18px; height: 18px; color: var(--vin-clair); }
+.liste-gout { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 4px; font-size: 16px; }
+.liste-gout a { color: var(--texte); }
+.liste-gout.moins { color: var(--texte-doux); }
+.outil-gout { border-color: var(--vin-clair); }

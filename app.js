@@ -3,8 +3,9 @@ import * as bd from './db.js';
 import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
+import * as dictee from './dictee.js';
 
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -39,6 +40,9 @@ const ICONES = {
   pas_aime: S('<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>'),
   a_essayer: S('<path d="M7 3.5h10v17l-5-3.8-5 3.8z"/>'),
   verre: S('<path d="M7 3h10l-.4 5.2a4.6 4.6 0 0 1-9.2 0z"/><path d="M12 13v7.5M8.5 21h7"/>'),
+  micro: S('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>'),
+  partager: S('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>'),
+  coeur: S('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'),
   cible: S('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>'),
   etincelle: S('<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>'),
 };
@@ -374,10 +378,10 @@ const LIBELLE_CHASSE = { bon: 'Bon choix', possible: 'Ça peut aller', eviter: '
 
 function relancerScan() { if (etat.ecran === 'scan' && etat.cameraOk) scan.lancerLecture(); }
 
-function demarrerChasse(plat) {
+function demarrerChasse(plat, { gout = null, mien = false } = {}) {
   plat = String(plat || '').trim();
   if (!plat) { toast('Dis-moi le plat.'); return; }
-  etat.chasse = { plat: plat.slice(0, 60), resultats: [] };
+  etat.chasse = { plat: plat.slice(0, 60), gout, mien, resultats: [] };
   etat.rafale = false;
   majRafale();
   majChasse();
@@ -391,6 +395,14 @@ async function chasserCode(code) {
   const deja = ch.resultats.find(r => r.code === code);
   if (deja) {
     ch.resultats = [deja, ...ch.resultats.filter(r => r !== deja)];
+    majChasse();
+    relancerScan();
+    return;
+  }
+  const connu = etat.parCode.get(code);
+  if (ch.mien && connu && goutee(connu)) {
+    // Ta propre chasse : un vin déjà goûté se juge par ton avis, sans appeler Claude.
+    ch.resultats.unshift({ code, nom: connu.nom, note: { aime: 'bon', correct: 'possible', pas_aime: 'eviter' }[connu.verdict], raison: `Déjà goûté : ${VERDICTS[connu.verdict].mot.toLowerCase()}.`, b64: null });
     majChasse();
     relancerScan();
     return;
@@ -412,7 +424,11 @@ async function evaluerChasse(r, canevas) {
   try {
     if (canevas) r.b64 = await ia.canevasEnBase64(canevas);
     if (!r.b64) throw new Error("L'image n'était pas prête : réessaie.");
-    Object.assign(r, await ia.chasse({ cle: PREF.get('cleIA', ''), modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), plat: ch.plat, image: r.b64 }));
+    const cle = PREF.get('cleIA', '');
+    let res = await ia.chasse({ cle, modele: ia.MODELE_RAPIDE, plat: ch.plat, gout: ch.gout, image: r.b64 });
+    const choisi = PREF.get('modeleIA', ia.MODELE_DEFAUT);
+    if (res.note === 'inconnu' && choisi !== ia.MODELE_RAPIDE && etat.chasse === ch) res = await ia.chasse({ cle, modele: choisi, plat: ch.plat, gout: ch.gout, image: r.b64 });
+    Object.assign(r, res);
     if (r.note === 'inconnu' && !r.raison) r.raison = "Montre l'étiquette avant, puis touche Réessayer.";
   } catch (e) {
     r.note = 'inconnu';
@@ -551,6 +567,7 @@ function rendreVerdict() {
     </div>
     <div class="verdict-bas">
       ${choix}
+      <button class="btn btn-micro" data-action="dicter-avis" data-id="${esc(p.id)}">${ico('micro')}Dis ce que t'en penses</button>
       ${blocRangement(p)}
       <div class="rangee">
         ${g ? `<button class="btn btn-contour" data-action="verdict-changer">${etat.verdictChanger ? 'Garder' : 'Changer'}</button>` : ''}
@@ -652,9 +669,11 @@ function majBoutonsForm() {
     return;
   }
   const cellier = etat.rafale && etat.rafaleCellier;
-  el.innerHTML = `<div class="verdicts trois">${boutonsVerdict(null, 'form-verdict')}</div>
+  el.innerHTML = `<button class="btn btn-micro" data-action="dicter-form">${ico('micro')}Dis ce que t'en penses</button>
+    <div class="verdicts trois">${boutonsVerdict(null, 'form-verdict')}</div>
     <div class="rangement"><button class="btn-ranger cellier${cellier ? ' choisi' : ''}" data-action="form-ranger" data-ou="cellier">${ico('verre')}Au cellier</button>${cellier ? '' : `<button class="btn-ranger trouver" data-action="form-ranger" data-ou="trouver">${ico('cible')}À trouver</button>`}</div>`;
   if (cellier) el.querySelector('.rangement').style.gridTemplateColumns = '1fr';
+  if (f.avisPropose) { const b = el.querySelector(`.btn-verdict[data-verdict="${f.avisPropose}"]`); if (b) b.classList.add('propose'); }
 }
 
 function majCouleursForm() {
@@ -1054,6 +1073,236 @@ async function traiterFiches() {
 
 const attenteFiche = (p, titre) => `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}${ficheEnCours === p.id ? "Claude prépare la fiche : description, accords, service et garde… (jusqu'à 40 secondes)" : 'En attente : Claude prépare d\'abord une autre fiche.'}</p></div>`;
 
+// ---------- Avis dicté : tu parles, Claude met au propre et propose l'avis ----------
+function dicterAvis({ id = null, form = false } = {}) {
+  const auto = dictee.dicteeDispo();
+  let ecoute = null;
+  feuille(`<h2>Dis ce que t'en penses</h2>
+    <p class="petit" id="dictee-etat">${auto ? "Je t'écoute… Parle naturellement, puis touche « J'ai fini »." : 'Touche le micro du clavier, parle, puis « J\'ai fini ».'}</p>
+    <textarea id="dictee-texte" class="zone-impressions" rows="5" placeholder="Ex. : Je l'aime pas, je le trouve trop acide."></textarea>
+    <button class="btn btn-plein" data-feuille="fini">${ico('verre')}J'ai fini</button>
+    <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+    fini: v => { if (ecoute) ecoute.arreter(); traiterAvisDicte(v['dictee-texte'], { id, form }); },
+    non: () => { if (ecoute) ecoute.arreter(); },
+  }, { haut: true });
+  const z = $('#dictee-texte');
+  if (!auto) { z.focus(); return; }
+  ecoute = dictee.ecouter({
+    onTexte: t => { const zz = $('#dictee-texte'); if (zz) zz.value = t; },
+    onFin: (t, err) => {
+      const e = $('#dictee-etat');
+      if (!e) return;
+      if (err && err !== 'no-speech' && err !== 'aborted') { e.textContent = "Le micro de l'appli ne répond pas ici : touche celui du clavier."; z.focus(); }
+      else e.textContent = t ? "C'est noté. Corrige au besoin, puis « J'ai fini »." : "Je n'ai rien entendu : réessaie, ou touche le micro du clavier.";
+    },
+  });
+}
+
+async function traiterAvisDicte(texte, { id, form }) {
+  texte = String(texte || '').trim();
+  if (!texte) { toast("Je n'ai rien reçu."); return; }
+  const p = id ? etat.parId.get(id) : null;
+  let r = { texte, avis: '' };
+  const cle = PREF.get('cleIA', '');
+  if (cle && navigator.onLine) {
+    toast(`${ico('etincelle')}<span>Claude met ton avis au propre…</span>`, 8000);
+    try { r = await ia.analyserAvis({ cle, produit: p || (etat.form ? { nom: $('#f-nom').value } : null), texte }); } catch (e) { console.warn('Avis dicté', e); }
+  }
+  if (form) {
+    const f = etat.form;
+    if (!f) return;
+    const z = $('#f-note');
+    z.value = [z.value.trim(), r.texte].filter(Boolean).join('\n');
+    f.note = z.value;
+    f.avisPropose = r.avis || null;
+    majBoutonsForm();
+    toast(r.avis ? `Avis proposé : ${VERDICTS[r.avis].mot}. Touche-le pour enregistrer.` : 'Impressions notées. Donne ton avis, ou range la bouteille.', 4000);
+    return;
+  }
+  if (!p) return;
+  feuille(`<h2>Ce que tu en penses</h2>
+    <textarea id="avis-texte" class="zone-impressions" rows="4">${esc(r.texte)}</textarea>
+    <p class="petit">${r.avis ? `Avis proposé : <b>${VERDICTS[r.avis].mot}</b>. Touche-le pour confirmer, ou choisis-en un autre.` : 'Ton avis?'}</p>
+    <div class="verdicts trois">${ORDRE.map(v => `<button class="btn-verdict ${v}${v === r.avis ? ' propose' : ''}" data-feuille="v" data-verdict="${v}">${ico(v)}<span>${VERDICTS[v].mot}</span></button>`).join('')}</div>
+    <button class="btn btn-contour" data-feuille="sans">Garder mes impressions, sans avis</button>`, {
+    v: (val, b) => enregistrerAvisDicte(p, val['avis-texte'], b.dataset.verdict),
+    sans: val => enregistrerAvisDicte(p, val['avis-texte'], null),
+  }, { haut: true });
+}
+
+async function enregistrerAvisDicte(p, texte, verdict) {
+  texte = String(texte || '').trim();
+  if (texte) p.note = [p.note, texte].filter(Boolean).join('\n');
+  if (verdict) changerVerdict(p, verdict);
+  p.majLe = maintenant();
+  await persister(p);
+  toast(verdict ? `${pastille(p)}<span>Noté : ${esc(nomDe(p))}</span>` : 'Impressions notées.', 2600);
+  rafraichir();
+}
+
+// ---------- Mon goût : portrait, chasse à mes préférences, partage ----------
+const SEUIL_GOUT = 10;
+function etatGout() {
+  const g = etat.produits.filter(goutee);
+  const moins = g.filter(p => p.verdict !== 'aime').length;
+  return { n: g.length, moins, pret: g.length >= SEUIL_GOUT && moins >= 2 };
+}
+const nomsPar = v => etat.produits.filter(p => p.verdict === v && p.nom)
+  .sort((x, y) => (y.verdictLe || y.majLe || '').localeCompare(x.verdictLe || x.majLe || ''))
+  .slice(0, 15).map(p => [p.nom, p.millesime].filter(Boolean).join(' '));
+function texteGout(g, vinsAimes = [], vinsEvites = []) {
+  return [
+    g.portrait,
+    g.aime && g.aime.length ? `Aime : ${g.aime.join(', ')}.` : '',
+    g.evite && g.evite.length ? `Aime moins : ${g.evite.join(', ')}.` : '',
+    vinsAimes.length ? `Vins aimés : ${vinsAimes.join('; ')}.` : '',
+    vinsEvites.length ? `Vins pas aimés : ${vinsEvites.join('; ')}.` : '',
+  ].filter(Boolean).join('\n');
+}
+const puces = l => (l || []).map(x => `<span class="trait">${esc(x)}</span>`).join('');
+const champLien = `<div class="plat-soir"><input id="lien-recu" type="url" autocomplete="off" placeholder="Coller un lien de goûts reçu"><button class="btn btn-contour" data-feuille="coller">Ouvrir</button></div>`;
+const actionColler = v => { const m = String(v['lien-recu'] || '').match(/#gout=([A-Za-z0-9_-]+)/); if (!m) { toast('Ce lien ne contient pas de goûts.'); return; } ouvrirGoutCode(m[1]); };
+
+function monGout() {
+  const cle = PREF.get('cleIA', '');
+  const port = PREF.get('portrait', null);
+  const eg = etatGout();
+  if (!port) {
+    if (!cle) {
+      feuille(`<h2>Mon goût</h2><p>Avec une clé Claude, l'appli brosse le portrait de ton goût à partir de tes avis, puis t'aide à chasser en succursale les bouteilles qui te ressemblent.</p>${champLien}<button class="btn btn-contour" data-feuille="non">Fermer</button>`, { coller: actionColler });
+      return;
+    }
+    if (!eg.pret) {
+      feuille(`<h2>Mon goût</h2>
+        <p>Pour brosser ton portrait, Claude a besoin d'au moins ${SEUIL_GOUT} vins avec ton avis, dont 2 « Correct » ou « Pas aimé » : on apprend autant de ce qu'on aime moins.</p>
+        <p><b>Où tu en es :</b> ${eg.n} vin${eg.n > 1 ? 's' : ''} avec ton avis, dont ${eg.moins} pas « Aimé ».</p>
+        ${champLien}<button class="btn btn-contour" data-feuille="non">OK</button>`, { coller: actionColler });
+      return;
+    }
+    feuille(`<h2>Mon portrait de goût</h2>
+      <p>Claude va lire tes ${eg.n} avis et tes impressions pour décrire ce que tu aimes et ce que tu aimes moins. Rien ne part ailleurs que chez Claude, et tu pourras corriger ou effacer ton portrait. Une fraction de cent.</p>
+      <button class="btn btn-plein" data-feuille="go">${ico('etincelle')}Brosse mon portrait</button>
+      ${champLien}<button class="btn btn-contour" data-feuille="non">Pas maintenant</button>`, { go: () => brosserPortrait(), coller: actionColler }, { haut: true });
+    return;
+  }
+  const sauver = v => { const t = String(v['portrait-texte'] || '').trim(); if (t && t !== port.portrait) { port.portrait = t.slice(0, 900); port.corrige = true; PREF.set('portrait', port); } };
+  feuille(`<h2>Mon goût</h2>
+    <textarea id="portrait-texte" class="zone-impressions" rows="5">${esc(port.portrait)}</textarea>
+    ${port.aime.length ? `<div class="traits"><b>Tu aimes</b>${puces(port.aime)}</div>` : ''}
+    ${port.evite.length ? `<div class="traits moins"><b>Tu aimes moins</b>${puces(port.evite)}</div>` : ''}
+    <p class="petit">Brossé le ${dateCourte(port.le)} à partir de ${port.n} vins${eg.n > port.n ? `; tu en as noté ${eg.n - port.n} de plus depuis` : ''}. Tu peux corriger le texte.</p>
+    <button class="btn btn-plein" data-feuille="chasse">${ico('cible')}Chasse à mes préférences</button>
+    <button class="btn btn-contour" data-feuille="partager">${ico('partager')}Partager mon goût</button>
+    <div class="rangee-petite"><button class="btn-texte" data-feuille="maj">${ico('etincelle')}Mettre à jour</button><button class="btn-texte" data-feuille="garder">Enregistrer ma correction</button><button class="btn-texte" data-feuille="effacer">Effacer</button></div>
+    ${champLien}`, {
+    chasse: v => { sauver(v); const g = PREF.get('portrait', port); demarrerChasse('Mes goûts', { gout: texteGout(g, nomsPar('aime'), nomsPar('pas_aime')), mien: true }); },
+    partager: v => { sauver(v); partagerGout(); },
+    maj: () => brosserPortrait(),
+    garder: v => { sauver(v); toast('Portrait corrigé.'); },
+    effacer: () => { if (confirm('Effacer ton portrait de goût?')) { PREF.set('portrait', null); toast('Portrait effacé.'); rendreAccueil(); } },
+    coller: actionColler,
+  }, { haut: true });
+}
+
+async function brosserPortrait() {
+  const cle = PREF.get('cleIA', '');
+  const vins = etat.produits.filter(goutee)
+    .sort((x, y) => (y.verdictLe || y.majLe || '').localeCompare(x.verdictLe || x.majLe || ''))
+    .slice(0, 60)
+    .map(p => ({
+      nom: p.nom || 'Vin sans nom',
+      details: [p.producteur, p.millesime, COULEURS[p.couleur]].filter(Boolean).join(', '),
+      avis: VERDICTS[p.verdict].mot,
+      impressions: (p.note || '').replace(/\s+/g, ' ').slice(0, 300),
+      description: (p.description || '').replace(/\s+/g, ' ').slice(0, 220),
+    }));
+  feuille(`<h2>Mon goût</h2><p class="fiche-description attente">${ico('etincelle')}Claude lit tes ${vins.length} avis et brosse ton portrait…</p>`, {});
+  try {
+    const r = await ia.portraitGout({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), vins });
+    PREF.set('portrait', { ...r, le: maintenant(), n: vins.length });
+    rendreAccueil();
+    monGout();
+  } catch (e) {
+    feuille(`<h2>Mon goût</h2><p class="erreur-ia">${esc(e.message || e)}</p><button class="btn btn-contour" data-feuille="non">Fermer</button>`, {});
+  }
+}
+
+// Le lien de partage : seulement le portrait et les noms des vins aimés et pas aimés, encodés dans l'adresse.
+function encoderGout(g) {
+  const octets = new TextEncoder().encode(JSON.stringify(g));
+  let bin = '';
+  octets.forEach(o => { bin += String.fromCharCode(o); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function decoderGout(code) {
+  const b = atob(code.replace(/-/g, '+').replace(/_/g, '/'));
+  const g = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0))));
+  const liste = x => (Array.isArray(x) ? x : []).map(y => String(y).slice(0, 80)).slice(0, 20);
+  if (!g || typeof g.portrait !== 'string') throw new Error('illisible');
+  return { v: 1, de: String(g.de || '').slice(0, 30), portrait: g.portrait.slice(0, 900), aime: liste(g.aime), evite: liste(g.evite), vinsAimes: liste(g.vinsAimes), vinsEvites: liste(g.vinsEvites) };
+}
+
+function partagerGout() {
+  const port = PREF.get('portrait', null);
+  if (!port) return;
+  const vinsAimes = nomsPar('aime');
+  const vinsEvites = nomsPar('pas_aime');
+  feuille(`<h2>Partager mon goût</h2>
+    <p>Ton invité recevra seulement ton portrait, tes ${vinsAimes.length} derniers vins aimés et tes ${vinsEvites.length} pas aimés. Ni ton cellier, ni tes impressions.</p>
+    <label class="champ"><span>Ton prénom, pour qu'il sache de qui ça vient</span><input id="prenom" type="text" maxlength="30" autocomplete="given-name" value="${esc(PREF.get('prenom', ''))}" placeholder="Ex. Olivier"></label>
+    <details class="plus"><summary>Voir ce qui sera partagé</summary><p class="petit">${esc(port.portrait)}</p>
+      <p class="petit"><b>Aimés :</b> ${esc(vinsAimes.join(', ') || 'aucun')}</p><p class="petit"><b>Pas aimés :</b> ${esc(vinsEvites.join(', ') || 'aucun')}</p></details>
+    <button class="btn btn-plein" data-feuille="envoyer">${ico('partager')}Envoyer le lien</button>
+    <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+    envoyer: v => {
+      const de = String(v.prenom || '').trim().slice(0, 30);
+      PREF.set('prenom', de);
+      const url = `${location.origin}${location.pathname}#gout=${encoderGout({ v: 1, de, portrait: port.portrait, aime: port.aime, evite: port.evite, vinsAimes, vinsEvites })}`;
+      const texte = `${de || 'Un ami'} te partage ses goûts en vin. Ouvre le lien sur ton téléphone pour voir ce qu'il aime avant d'acheter une bouteille.`;
+      if (navigator.share) navigator.share({ title: 'Mes goûts en vin', text: texte, url }).catch(() => {});
+      else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('Lien copié : colle-le dans un message.', 3000), () => toast('Copie impossible.'));
+    },
+  });
+}
+
+function ouvrirGoutCode(code) {
+  let g;
+  try { g = decoderGout(code); } catch { toast('Ce lien de goûts est illisible.', 3000); return; }
+  const liste = PREF.get('goutsRecus', []).filter(x => x.de !== g.de || !g.de);
+  liste.unshift({ ...g, recuLe: maintenant() });
+  PREF.set('goutsRecus', liste.slice(0, 10));
+  rendreAccueil();
+  voirGout(0);
+}
+
+function lireGoutDansAdresse() {
+  const m = location.hash.match(/^#gout=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  ouvrirGoutCode(m[1]);
+}
+
+function voirGout(i) {
+  const g = PREF.get('goutsRecus', [])[i];
+  if (!g) return;
+  const qui = g.de || 'ton hôte';
+  const lien = n => `https://www.saq.com/fr/catalogsearch/result/?q=${encodeURIComponent(n)}`;
+  const cle = PREF.get('cleIA', '');
+  feuille(`<h2>Les goûts de ${esc(qui)}</h2>
+    <p>${esc(g.portrait)}</p>
+    ${g.aime.length ? `<div class="traits"><b>Aime</b>${puces(g.aime)}</div>` : ''}
+    ${g.evite.length ? `<div class="traits moins"><b>Aime moins</b>${puces(g.evite)}</div>` : ''}
+    ${g.vinsAimes.length ? `<h3 class="titre-gout">${ico('coeur')}Vins aimés</h3><ul class="liste-gout">${g.vinsAimes.map(n => `<li><a href="${esc(lien(n))}" target="_blank" rel="noopener">${esc(n)}</a></li>`).join('')}</ul>` : ''}
+    ${g.vinsEvites.length ? `<h3 class="titre-gout">Pas aimés</h3><ul class="liste-gout moins">${g.vinsEvites.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    ${cle ? `<button class="btn btn-plein" data-feuille="chasse">${ico('cible')}Chasse aux goûts de ${esc(qui)}</button>
+      <p class="petit">En succursale, scanne les bouteilles une à une : chacune s'allume selon le goût de ${esc(qui)}.</p>`
+      : `<p class="petit">Touche un vin aimé pour le chercher sur SAQ.com. Avec une clé Claude dans Réglages, tu pourrais aussi scanner les bouteilles en succursale.</p>`}
+    <div class="rangee-petite"><button class="btn-texte" data-feuille="retirer">Retirer ces goûts</button><button class="btn-texte" data-feuille="non">Fermer</button></div>`, {
+    chasse: () => demarrerChasse(`Goûts de ${qui}`, { gout: texteGout(g, g.vinsAimes, g.vinsEvites) }),
+    retirer: () => { PREF.set('goutsRecus', PREF.get('goutsRecus', []).filter((_, j) => j !== i)); rendreAccueil(); toast('Retirés.'); },
+  }, { haut: true });
+}
+
 // ---------- Rendu : accueil ----------
 function rendreAccueil() {
   const avecClaude = !!PREF.get('cleIA', '');
@@ -1061,6 +1310,11 @@ function rendreAccueil() {
   const n = etat.produits.length;
   const b = etat.produits.reduce((s, p) => s + (p.maison > 0 ? p.maison : 0), 0);
   $('#accueil-resume').textContent = n ? [`${n} vin${n > 1 ? 's' : ''} noté${n > 1 ? 's' : ''}`, b ? `${bouteilles(b)} à la maison` : ''].filter(Boolean).join(' · ') : 'Rien encore : scanne ta première bouteille';
+  const recus = PREF.get('goutsRecus', []);
+  $('#accueil-gouts').innerHTML = recus.map((g, i) => `<button class="outil outil-gout" data-action="voir-gout" data-i="${i}">${ico('coeur')}<span><b>Les goûts de ${esc(g.de || 'ton hôte')}</b><small>${g.vinsAimes.length} vin${g.vinsAimes.length > 1 ? 's' : ''} aimé${g.vinsAimes.length > 1 ? 's' : ''} : de quoi choisir une bouteille</small></span></button>`).join('');
+  const port = PREF.get('portrait', null);
+  const eg = etatGout();
+  $('#accueil-mon-gout small').textContent = port ? 'Ton portrait, et la chasse à tes préférences' : eg.pret ? 'Prêt : Claude peut brosser ton portrait' : `Ton portrait, dès ${SEUIL_GOUT} vins notés (tu en as ${eg.n})`;
   const ch = etat.chasse;
   $('#accueil-chasse').innerHTML = ch
     ? `<button class="outil outil-en-cours" data-action="aller-scan">${ico('cible')}<span><b>Chasse « ${esc(ch.plat)} » en cours</b><small>${ch.resultats.length} bouteille${ch.resultats.length > 1 ? 's' : ''} scannée${ch.resultats.length > 1 ? 's' : ''} : touche pour continuer</small></span></button>`
@@ -1138,9 +1392,9 @@ function blocImpressions(p, brouillon) {
   }
   if (p.note) {
     return `<div class="section"><h3>Mes impressions</h3><p class="fiche-note">${esc(p.note).replace(/\n/g, '<br>')}</p>
-      <div class="rangee-petite"><button class="btn-texte" data-action="impressions-editer">${ico('memoire')}Modifier</button></div></div>`;
+      <div class="rangee-petite"><button class="btn-texte" data-action="dicter-avis">${ico('micro')}Dicter</button><button class="btn-texte" data-action="impressions-editer">${ico('memoire')}Modifier</button></div></div>`;
   }
-  return `<div class="section"><h3>Mes impressions</h3><button class="btn btn-contour btn-large" data-action="impressions-editer">${ico('memoire')}Écrire mes impressions</button></div>`;
+  return `<div class="section"><h3>Mes impressions</h3><button class="btn btn-micro" data-action="dicter-avis">${ico('micro')}Dis ce que t'en penses</button><button class="btn-texte" style="justify-content:center;width:100%" data-action="impressions-editer">${ico('memoire')}ou l'écrire</button></div>`;
 }
 
 function erreurIa(p, quoi) {
@@ -1451,7 +1705,7 @@ function feuille(html, actions, { haut = false } = {}) {
     if (!b && e.target !== f) return;
     const nom = b ? b.dataset.feuille : 'non';
     const valeurs = {};
-    $('#feuille-boite').querySelectorAll('input').forEach(i => { valeurs[i.name || i.id] = i.type === 'checkbox' ? i.checked : i.value; });
+    $('#feuille-boite').querySelectorAll('input, textarea').forEach(i => { valeurs[i.name || i.id] = i.type === 'checkbox' ? i.checked : i.value; });
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     fermer();
     if (actions[nom]) actions[nom](valeurs, b);
@@ -1538,6 +1792,10 @@ const ACTIONS = {
   'aller-scan': () => { if (etat.dernierCode) ignorer(etat.dernierCode, 2500); aller('scan'); },
   'aller-carnet': () => aller('carnet'),
   'accueil': () => aller('accueil'),
+  'mon-gout': () => monGout(),
+  'voir-gout': el => voirGout(Number(el.dataset.i)),
+  'dicter-avis': el => dicterAvis({ id: el.dataset.id || etat.courant }),
+  'dicter-form': () => dicterAvis({ form: true }),
   'voir-vins': () => { etat.onglet = 'carnet'; etat.filtre = 'tout'; etat.recherche = ''; aller('carnet'); const d = $('.carnet-defile'); if (d) d.scrollTop = 0; },
   'voir-cellier': () => { etat.onglet = 'cellier'; etat.recherche = ''; aller('carnet'); const d = $('.carnet-defile'); if (d) d.scrollTop = 0; },
   'basculer-vue': () => ACTIONS[etat.onglet === 'cellier' ? 'voir-vins' : 'voir-cellier'](),
@@ -1894,13 +2152,13 @@ const ACTIONS = {
       setTimeout(() => { const b = $('#r-ia'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
       return;
     }
-    const plats = ['Lasagne', 'Pizza', 'Saumon', 'Steak sur le BBQ', 'Poulet rôti', 'Plateau de fromages', 'Sushis', 'Pâtes à la crème', 'Tourtière', 'Fondue chinoise'];
+    const plats = ['Lasagne', 'Pizza', 'Saumon', 'Steak sur le BBQ', 'Poulet rôti', 'Plateau de fromages', 'Sushis', 'Pâtes à la crème', 'Tourtière', 'Dinde des fêtes', 'Ragoût de boulettes', 'Fondue chinoise'];
     feuille(`<h2>Chasse : avec quoi?</h2>
       <p>Dis-moi le plat, puis scanne les bouteilles une à une. Chacune s'allume en vert, en jaune ou en rouge.</p>
       <input id="plat" class="champ-plat" type="text" autocomplete="off" autocorrect="off" enterkeyhint="go" maxlength="60" placeholder="Ex. lasagne">
       <div class="suggestions-plats">${plats.map(x => `<button class="puce" data-feuille="plat" data-valeur="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <button class="btn btn-plein" data-feuille="go">${ico('cible')}Commencer la chasse</button>
-      <p class="petit">Environ 1 ¢ par bouteille, avec ta clé. Seule la photo de la bouteille part chez Claude.</p>
+      <p class="petit">Une fraction de cent par bouteille, avec ta clé. Seule la photo de la bouteille part chez Claude.</p>
       <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
       go: v => demarrerChasse(v.plat),
       plat: (v, b) => demarrerChasse(b.dataset.valeur),
@@ -2145,6 +2403,7 @@ async function demarrer() {
   indexer();
   if (!estInstallee() && estIOS() && !sessionStorage.getItem('banniere')) $('#banniere-installer').hidden = false;
   aller('accueil');
+  lireGoutDansAdresse();
   enregistrerServiceWorker();
   protegerStockage();
   setTimeout(prechaufferOcr, 6000);

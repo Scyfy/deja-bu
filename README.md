@@ -14,6 +14,8 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 - Reçu de la SAQ en photo : les bouteilles du reçu entrent au cellier d'un coup.
 - « Voir sur SAQ.com » : un simple lien qui retrouve la bouteille par son code-barres ou son code SAQ.
 - « Ça va avec mon plat? » et impressions dictées remises au propre.
+- Avis dicté : un bouton micro (reconnaissance vocale de Safari, ou le micro du clavier en secours); Claude met le texte au propre et propose l'avis, confirmé d'un toucher.
+- Mon goût : portrait de goût brossé par Claude (dès 10 vins avec avis), chasse à mes préférences en succursale, et partage du goût par lien (portrait et noms des vins aimés et pas aimés seulement).
 - Accueil avec un gros bouton « Scanner une bouteille » (la caméra ne s'ouvre plus d'elle-même). « Mes vins » montre tout, avec des filtres (Aimés, Correct, Pas aimés, Pas encore goûtés, À trouver); « Voir mon cellier » en bas montre les bouteilles à la maison (jamais goûtées et déjà goûtées). À trouver : tes envies, jamais une bouteille que tu as.
 - Avec la clé Claude, l'image prise au scan sert à reconnaître la bouteille : souvent, plus de photo à prendre. « J'en ouvre une » retire une bouteille du cellier et demande le verdict si elle n'avait jamais été goûtée.
 - Produit inconnu : photo de l'étiquette, nom confirmé (mots lus sur la photo, sur le téléphone), puis verdict.

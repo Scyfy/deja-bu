@@ -1,9 +1,9 @@
 // Déjà bu : service worker. Garde l'appli dans le téléphone pour qu'elle marche hors ligne.
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const COQUILLE = 'deja-bu-coquille-' + VERSION;
 const MOTEURS = 'deja-bu-moteurs-1'; // lecture d'étiquette : gros fichiers, gardés d'une version à l'autre
 const FICHIERS = [
-  './', './index.html', './app.css', './app.js', './db.js', './scanner.js', './ocr.js', './ia.js', './manifest.webmanifest',
+  './', './index.html', './app.css', './app.js', './db.js', './scanner.js', './ocr.js', './ia.js', './dictee.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './vendor/zxing/zxing-reader.js', './vendor/zxing/zxing_reader.wasm',
   './vendor/tesseract/tesseract.min.js', './vendor/tesseract/worker.min.js',
