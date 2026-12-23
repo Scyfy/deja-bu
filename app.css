@@ -425,7 +425,7 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .c-bulles .pastille-couleur { background: radial-gradient(circle at 35% 35%, #fff 0 18%, #f4e7b0 19%); }
 .fiche-couleurs { margin: -4px 0 14px; }
 .suggestions .lecture-ia { display: inline-flex; align-items: center; gap: 6px; color: var(--texte); }
-.suggestions .lecture-ia svg { width: 18px; height: 18px; color: var(--vin-clair); }
+.suggestions .lecture-ia svg { flex: none; width: 18px; height: 18px; color: var(--vin-clair); }
 
 /* ---------- v0.11 : accueil, Mes vins, scan simplifié ---------- */
 .onglets { display: none !important; }
@@ -475,7 +475,9 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .reponse-plat.eviter { border-left-color: var(--pas-aime); }
 .liste-recu { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .liste-recu label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
-.liste-recu input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--vin-clair); }
+.liste-recu li { display: flex; gap: 8px; align-items: stretch; }
+.liste-recu label { flex: 1; min-width: 0; }
+.liste-recu label input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--vin-clair); }
 .liste-recu span { display: flex; flex-direction: column; gap: 2px; }
 .liste-recu small { color: var(--texte-doux); font-size: 14px; }
 .lien-saq { margin: 2px 0 6px; text-decoration: none; }
@@ -497,3 +499,21 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .liste-gout a { color: var(--texte); }
 .liste-gout.moins { color: var(--texte-doux); }
 .outil-gout { border-color: var(--vin-clair); }
+
+/* ---------- v0.14 : l'année, demandée avant la recherche ---------- */
+.annee { display: grid; grid-template-columns: 104px 1fr; gap: 10px; align-items: end; min-width: 0; }
+.annee-choix { display: flex; gap: 6px; align-items: center; overflow-x: auto; min-height: 50px; min-width: 0; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin-right: -16px; padding-right: 16px; }
+.annee-choix::-webkit-scrollbar { display: none; }
+.annee-choix .puce { flex: none; min-height: 40px; }
+.annee.manque input { border-color: var(--correct); }
+.annee-indice { margin: 0; font-size: 14px; line-height: 1.35; color: var(--correct); }
+.annees { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.btn-annee { min-height: 52px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--ligne); color: var(--texte); font-size: 18px; font-weight: 650; }
+.annee-autre { display: flex; gap: 8px; }
+.annee-autre input, .recu-annee { font: inherit; font-size: 17px; color: var(--texte); background: var(--surface); border: 1.5px solid var(--ligne); border-radius: 12px; padding: 0 12px; outline: none; min-width: 0; -webkit-appearance: none; appearance: none; }
+.annee-autre input { flex: 1; min-height: 50px; }
+.annee-autre input:focus, .recu-annee:focus { border-color: var(--vin-clair); }
+.annee-autre .btn { flex: none; width: auto; min-height: 50px; padding: 0 22px; }
+.recu-annee { flex: none; width: 76px; text-align: center; padding: 0 6px; }
+.btn-ajout-annee { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border-radius: 99px; border: 1.5px dashed var(--correct); color: var(--texte); font-size: 15px; font-weight: 600; }
+.btn-ajout-annee svg { width: 18px; height: 18px; }

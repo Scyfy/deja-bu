@@ -5,7 +5,7 @@ import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 import * as dictee from './dictee.js';
 
-const VERSION = '0.13.1';
+const VERSION = '0.14.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -594,6 +594,8 @@ function ouvrirForm({ source, code = null, produit = null, cadre = null }) {
     accords: modif ? produit.accords || '' : '',
     categorie: modif ? produit.categorie || 'vin' : PREF.get('categorie', 'vin'),
     couleur: modif ? produit.couleur || '' : '',
+    sansAnnee: modif ? !!produit.sansAnnee : false,
+    anneeDemandee: false,
     verdict: modif ? produit.verdict : null,
     photo: null,
     vignette: modif ? produit.vignette || null : null,
@@ -626,6 +628,7 @@ function remplirForm() {
   $('#f-accords').value = f.accords;
   $('#f-categorie').value = f.categorie;
   majCouleursForm();
+  majAnneeForm();
   $('#f-nom').closest('.champ').classList.remove('erreur');
   $('#form-plus').open = f.mode === 'modifier';
   $('#btn-form-enregistrer').hidden = f.mode !== 'modifier';
@@ -684,6 +687,59 @@ function majCouleursForm() {
   el.innerHTML = boutonsCouleur(f.couleur, 'form-couleur');
 }
 
+// L'année est sur le formulaire, à portée de doigt : la garde et la carafe en dépendent.
+const estVin = x => !x.categorie || x.categorie === 'vin';
+const anneeManque = x => estVin(x) && !x.millesime && !x.sansAnnee;
+const anneesProbables = n => Array.from({ length: n }, (_, i) => String(new Date().getFullYear() - 1 - i));
+
+function majAnneeForm() {
+  const f = etat.form;
+  const choix = $('#form-annee-choix');
+  const indice = $('#form-annee-indice');
+  if (!f) { choix.innerHTML = ''; indice.hidden = true; return; }
+  const vide = !$('#f-millesime').value.trim();
+  choix.innerHTML = vide && estVin(f)
+    ? (f.sansAnnee ? '' : anneesProbables(6).map(a => `<button class="puce" data-action="form-annee" data-a="${a}">${a}</button>`).join('')) + `<button class="puce${f.sansAnnee ? ' utilisee' : ''}" data-action="form-annee" data-a="sans">Sans année</button>`
+    : '';
+  const lue = f.ocrEtat === 'ia-ok' || f.ocrEtat === 'ia-auto';
+  indice.hidden = !(lue && vide && anneeManque({ categorie: f.categorie, sansAnnee: f.sansAnnee }));
+  $('#form-annee').classList.toggle('manque', !indice.hidden);
+}
+
+/** « C'est quelle année? » : une seule question, avant la recherche. suite({ annee, sans }). */
+function demanderAnnee(p, suite, { recherche = true } = {}) {
+  feuille(`<h2>C'est quelle année?</h2>
+    <p class="petit">${p.nom ? `<b>${esc(p.nom)}</b><br>` : ''}La garde et la carafe changent d'un millésime à l'autre. L'année est sur l'étiquette avant, parfois sur le col.</p>
+    <div class="annees">${anneesProbables(8).map(a => `<button class="btn-annee" data-feuille="an" data-a="${a}">${a}</button>`).join('')}</div>
+    <div class="annee-autre"><input id="annee-autre" name="annee" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Autre année"><button class="btn btn-plein" data-feuille="autre">OK</button></div>
+    <button class="btn btn-contour" data-feuille="sans">Pas d'année sur la bouteille</button>
+    <button class="btn-texte" style="justify-content:center" data-feuille="inconnue">${recherche ? 'Je ne sais pas : cherche quand même' : 'Plus tard'}</button>`, {
+    an: (v, b) => suite({ annee: b.dataset.a, sans: false }),
+    autre: v => {
+      const annee = ia.anneeValide(v.annee);
+      if (!annee) { toast("Écris l'année en quatre chiffres, par exemple 2015."); demanderAnnee(p, suite, { recherche }); return; }
+      suite({ annee, sans: false });
+    },
+    sans: () => suite({ annee: '', sans: true }),
+    inconnue: () => suite({ annee: '', sans: false }),
+  }, { haut: true });
+  $('#annee-autre').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#feuille-boite [data-feuille="autre"]').click(); } });
+}
+
+/** L'année a changé après coup : ce qui a été cherché sans elle, ou pour une autre, est à refaire. */
+function proposerRefaire(p) {
+  const servi = !!(p.service && p.service.segments && p.service.segments.length);
+  if (!PREF.get('cleIA', '') || !(servi || (p.description && p.descriptionIA))) return;
+  const quoi = p.millesime ? `le millésime ${esc(p.millesime)}` : 'une bouteille sans année';
+  feuille(`<h2>Refaire la recherche?</h2>
+    <p>La dégustation, la carafe et la garde ont été cherchées avant ce changement. Claude peut les refaire pour ${quoi}.</p>
+    <button class="btn btn-plein" data-feuille="oui">${ico('recherche')}Refaire la recherche</button>
+    <p class="petit">Même coût qu'une nouvelle fiche${coutMoyen() ? ` : ${coutMoyen()}` : ''}. Ce que tu as corrigé toi-même reste.</p>
+    <button class="btn btn-contour" data-feuille="non">Garder comme c'est</button>`, {
+    oui: () => { enfilerFiche(p.id, true); if (etat.ecran === 'fiche' && etat.courant === p.id) rendreFiche(); },
+  });
+}
+
 function majVignetteForm() {
   const f = etat.form;
   $('#form-vignette').innerHTML = f.vignette ? `<img src="${esc(f.vignette)}" alt="">` : `<span>${ico('camera')}Photo</span>`;
@@ -692,6 +748,7 @@ function majVignetteForm() {
 function majSuggestions() {
   const f = etat.form;
   const el = $('#form-ocr');
+  majAnneeForm();
   if (!f) { el.innerHTML = ''; return; }
   if (f.ocrEtat === 'ia') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Claude lit l'étiquette…</span>`;
   else if (f.ocrEtat === 'ia-auto') el.innerHTML = `<span class="etat lecture-ia">${ico('etincelle')}Reconnue par Claude : vérifie, puis ton avis. Touche la photo pour prendre l'étiquette avant.</span>`;
@@ -726,6 +783,7 @@ function lireChamps() {
   f.nom = $('#f-nom').value.trim();
   f.producteur = $('#f-producteur').value.trim();
   f.millesime = $('#f-millesime').value.trim();
+  if (f.millesime) f.sansAnnee = false;
   f.note = $('#f-note').value.trim();
   f.description = $('#f-description').value.trim();
   f.accords = $('#f-accords').value.trim();
@@ -782,7 +840,9 @@ async function recevoirPhoto(source, { auto = false } = {}) {
     f.ocrEtat = 'ia';
     majSuggestions();
     try {
-      const photoIa = { donnees: await blob.arrayBuffer(), type: blob.type };
+      // Une image plus nette que celle qu'on garde : l'année est souvent écrite en tout petit.
+      const nette = Math.max(source.width, source.height) > 1280 ? (await compresser(source, 1568)).blob : blob;
+      const photoIa = { donnees: await nette.arrayBuffer(), type: nette.type };
       let lu = await ia.lireEtiquette({ cle, modele: ia.MODELE_RAPIDE, photo: photoIa });
       // Haiku d'abord (près de 20 fois moins cher); le modèle choisi seulement s'il ne reconnaît pas la bouteille.
       const modeleChoisi = PREF.get('modeleIA', ia.MODELE_DEFAUT);
@@ -793,7 +853,7 @@ async function recevoirPhoto(source, { auto = false } = {}) {
         const remplir = (champ, cleF, v) => { if (v && !$(champ).value.trim()) { $(champ).value = v; f[cleF] = v; } };
         remplir('#f-nom', 'nom', lu.nom);
         remplir('#f-producteur', 'producteur', lu.producteur);
-        remplir('#f-millesime', 'millesime', lu.millesime);
+        if (!f.sansAnnee) remplir('#f-millesime', 'millesime', lu.millesime);
         if (lu.categorie && f.mode === 'creer') { f.categorie = lu.categorie; $('#f-categorie').value = lu.categorie; }
         if (lu.couleur && !f.couleur) f.couleur = lu.couleur;
         $('#f-nom').closest('.champ').classList.remove('erreur');
@@ -853,6 +913,17 @@ async function enregistrerForm(verdict, ou = null) {
   if (!f.nom && !f.vignette) { erreurNom(); return; }
   if (!ORDRE.includes(verdict)) verdict = null;
   if (f.mode === 'creer' && !verdict && !ou) { toast('Choisis un verdict, ou range-la.'); return; }
+  if (f.mode === 'creer' && f.nom && !f.anneeDemandee && anneeManque(f) && ficheAutoActive()) {
+    // La recherche part dès l'ajout : l'année se demande donc avant, une seule fois.
+    demanderAnnee(f, ({ annee, sans }) => {
+      if (etat.form !== f) return;
+      f.anneeDemandee = true;
+      f.sansAnnee = sans;
+      $('#f-millesime').value = annee;
+      enregistrerForm(verdict, ou);
+    });
+    return;
+  }
   f.occupe = true;
   try {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -861,6 +932,7 @@ async function enregistrerForm(verdict, ou = null) {
       const p = {
         id: uid(), nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, categorie: f.categorie,
         description: f.description, descriptionIA: false, accords: f.accords, couleur: f.couleur || '',
+        ...(f.sansAnnee ? { sansAnnee: true } : {}),
         verdict, codes: f.code ? [f.code] : [], photoId: null, vignette: null,
         creeLe: t, majLe: t, verdictLe: verdict ? t : null, historique: verdict ? [{ d: t, v: verdict }] : [],
       };
@@ -878,6 +950,8 @@ async function enregistrerForm(verdict, ou = null) {
       if (!p) { etat.form = null; aller('carnet'); return; }
       if ((p.description || '') !== f.description) { p.descriptionIA = false; delete p.descriptionSourcee; }
       if ((p.accords || '') !== f.accords) { delete p.accordsSources; if (f.accords) p.accordsCorriges = true; else delete p.accordsCorriges; }
+      const autreAnnee = (p.millesime || '') !== f.millesime || !!p.sansAnnee !== f.sansAnnee;
+      if (f.sansAnnee) p.sansAnnee = true; else delete p.sansAnnee;
       Object.assign(p, { nom: f.nom, producteur: f.producteur, millesime: f.millesime, note: f.note, description: f.description, accords: f.accords, categorie: f.categorie, couleur: f.couleur || '', majLe: t });
       if (verdict) changerVerdict(p, verdict); else retirerVerdict(p);
       const photos = [];
@@ -886,6 +960,7 @@ async function enregistrerForm(verdict, ou = null) {
       etat.form = null;
       toast('Fiche enregistrée.');
       ouvrirFiche(p.id);
+      if (autreAnnee && (f.millesime || f.sansAnnee)) proposerRefaire(p);
     }
   } finally {
     f.occupe = false;
@@ -1023,55 +1098,134 @@ function majRappel() {
   } else el.innerHTML = '';
 }
 
-// ---------- Fiche automatique : description, accords, service et garde après l'ajout ----------
+// ---------- Fiche automatique : dégustation, accords, service et garde après l'ajout ----------
+// Deux recherches en parallèle avec le modèle choisi dans Réglages (Sonnet) : la dégustation et les accords,
+// puis la carafe et la garde. Haiku reste pour la lecture de l'étiquette.
 const fileFiches = [];
+const aRefaire = new Set();
 let ficheEnCours = null;
+let ficheRefaire = false;
+let ficheParts = { degustation: false, service: false };
 const ficheAutoActive = () => !!PREF.get('cleIA', '') && PREF.get('ficheAuto', true);
-const ficheEnAttente = id => ficheEnCours === id || fileFiches.includes(id);
+const modeleRecherche = () => PREF.get('modeleIA', ia.MODELE_DEFAUT);
+const serviceVide = p => !(p.service && p.service.segments && p.service.segments.length);
 
-function enfilerFiche(id) {
-  if (!ficheAutoActive() || ficheEnAttente(id)) return;
-  fileFiches.push(id);
+function enPreparation(p, champ) {
+  const vide = champ === 'service' ? serviceVide(p) : !p[champ];
+  const corrige = (champ === 'accords' && p.accordsCorriges) || (champ === 'description' && p.description && !p.descriptionIA);
+  if (ficheEnCours === p.id) return ficheParts[champ === 'service' ? 'service' : 'degustation'] && (vide || (ficheRefaire && !corrige));
+  return fileFiches.includes(p.id) && (vide || (aRefaire.has(p.id) && !corrige));
+}
+
+function enfilerFiche(id, refaire = false) {
+  if (refaire ? !PREF.get('cleIA', '') : (!ficheAutoActive() || ficheEnCours === id)) return;
+  if (refaire) aRefaire.add(id);
+  if (!fileFiches.includes(id)) fileFiches.push(id);
   traiterFiches();
+}
+
+/** Service occupé ou trop de demandes : on attend un peu et on réessaie une fois. */
+async function avecReprise(fn) {
+  try { return await fn(); } catch (e) {
+    if (e.statut !== 429 && !(e.statut >= 500)) throw e;
+    await new Promise(ok => setTimeout(ok, 15000));
+    return fn();
+  }
+}
+
+/** Garde le vrai coût des fiches, par modèle, d'après l'usage déclaré par l'API. */
+function noterCout(modele, cout, recherches) {
+  if (!(cout > 0)) return;
+  const c = PREF.get('coutFiches', {});
+  const m = c[modele] || { n: 0, total: 0 };
+  c[modele] = { n: m.n + 1, total: m.total + cout, dernier: cout, recherches };
+  PREF.set('coutFiches', c);
+}
+const enSous = usd => `${(usd * 100).toLocaleString('fr-CA', { maximumFractionDigits: 1 })} ¢ US`;
+function coutMoyen(modele = modeleRecherche()) {
+  const c = PREF.get('coutFiches', {})[modele];
+  return c && c.n ? `environ ${enSous(c.total / c.n)}` : '';
 }
 
 async function traiterFiches() {
   if (ficheEnCours || !fileFiches.length) return;
   const id = fileFiches.shift();
+  const refaire = aRefaire.delete(id);
   const p = etat.parId.get(id);
-  if (!p || !p.nom || (p.description && p.accords && p.service)) { traiterFiches(); return; }
-  if (!navigator.onLine) { fileFiches.unshift(id); window.addEventListener('online', () => traiterFiches(), { once: true }); return; }
+  if (!p || !p.nom || (!refaire && p.description && p.accords && !serviceVide(p))) { traiterFiches(); return; }
+  if (!navigator.onLine) {
+    fileFiches.unshift(id);
+    if (refaire) aRefaire.add(id);
+    window.addEventListener('online', () => traiterFiches(), { once: true });
+    return;
+  }
   ficheEnCours = id;
-  if (etat.ecran === 'fiche' && etat.courant === id) rendreFiche();
+  ficheRefaire = refaire;
+  ficheParts = {
+    degustation: refaire ? !p.description || !!p.descriptionIA : !p.description || !p.accords,
+    service: refaire || serviceVide(p),
+  };
+  const surFiche = () => etat.ecran === 'fiche' && etat.courant === id;
+  if (surFiche()) rendreFiche();
+  const cle = PREF.get('cleIA', '');
+  const modele = modeleRecherche();
+  let cout = 0, recherches = 0;
+  const complete = ficheParts.degustation && ficheParts.service;
+  let echecs = 0;
+  const faire = async (part, quoi, chercher, garder) => {
+    if (!ficheParts[part]) return;
+    try {
+      const x = await avecReprise(chercher);
+      cout += x.cout || 0;
+      recherches += x.recherches || 0;
+      // Supprimée pendant la recherche : on ne la fait pas revenir.
+      if (etat.parId.get(id) !== p) return;
+      const le = maintenant();
+      garder(x, le);
+      p.majLe = le;
+      await persister(p);
+    } catch (e) {
+      console.warn('Fiche automatique', part, e);
+      echecs += 1;
+      etat.iaErreur = { id, quoi, message: `Recherche automatique : ${e.message || e}` };
+      if (refaire) toast(esc(e.message || e), 5000);
+    } finally {
+      ficheParts[part] = false;
+      if (surFiche()) rendreFiche();
+    }
+  };
   try {
     const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
-    const r = await ia.ficheComplete({ cle: PREF.get('cleIA', ''), produit: p, photo });
-    const le = maintenant();
-    if (r.description.texte && !p.description) {
-      p.description = r.description.texte;
-      p.descriptionIA = true;
-      p.descriptionSourcee = { segments: r.description.segments, sources: r.description.sources, le };
-    }
-    if (r.accords.texte && !p.accords) {
-      p.accords = r.accords.texte;
-      p.accordsSources = { segments: r.accords.segments, sources: r.accords.sources, le };
-    }
-    if (r.service.segments.length && !(p.service && p.service.segments && p.service.segments.length)) {
-      p.service = { segments: r.service.segments, sources: r.service.sources, le };
-    }
-    p.majLe = le;
-    await persister(p);
+    await Promise.all([
+      faire('degustation', 'description', () => ia.degustation({ cle, modele, produit: p, photo }), (x, le) => {
+        if (x.description.texte && (!p.description || (refaire && p.descriptionIA))) {
+          p.description = x.description.texte;
+          p.descriptionIA = true;
+          p.descriptionSourcee = { segments: x.description.segments, sources: x.description.sources, le };
+        }
+        if (x.accords.texte && (!p.accords || (refaire && !p.accordsCorriges))) {
+          p.accords = x.accords.texte;
+          p.accordsSources = { segments: x.accords.segments, sources: x.accords.sources, le };
+        }
+      }),
+      faire('service', 'service', () => ia.service({ cle, modele, produit: { ...p, description: '' } }), (x, le) => {
+        if (x.segments.length && (refaire || serviceVide(p))) p.service = { segments: x.segments, sources: x.sources, le };
+      }),
+    ]);
   } catch (e) {
     console.warn('Fiche automatique', e);
-    etat.iaErreur = { id, quoi: 'description', message: `Fiche automatique : ${e.message || e}` };
   } finally {
+    // Une fiche à moitié faite fausserait la moyenne.
+    if (complete && !echecs) noterCout(modele, cout, recherches);
     ficheEnCours = null;
-    if (etat.ecran === 'fiche' && etat.courant === id) rendreFiche();
+    ficheRefaire = false;
+    ficheParts = { degustation: false, service: false };
+    if (surFiche()) rendreFiche();
     traiterFiches();
   }
 }
 
-const attenteFiche = (p, titre) => `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}${ficheEnCours === p.id ? "Claude prépare la fiche : description, accords, service et garde… (jusqu'à 40 secondes)" : 'En attente : Claude prépare d\'abord une autre fiche.'}</p></div>`;
+const attenteFiche = (p, titre, quoi) => `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}${ficheEnCours === p.id ? `${quoi} (jusqu'à une minute)` : 'En attente : Claude prépare d\'abord une autre fiche.'}</p></div>`;
 
 // ---------- Avis dicté : tu parles, Claude met au propre et propose l'avis ----------
 function dicterAvis({ id = null, form = false } = {}) {
@@ -1347,7 +1501,8 @@ function rendreFiche() {
     <div class="fiche-photo">${p.photoId ? '<img id="fiche-img" alt="Photo de l\'étiquette">' : `<label for="input-photo-fiche" class="ajouter">${ico('camera')}Ajouter une photo</label>`}</div>
     ${p.photoId ? '<div class="photo-actions-fiche"><label for="input-photo-fiche" class="btn-texte">Changer la photo</label></div>' : ''}
     <h1 class="fiche-nom">${esc(nomDe(p))}</h1>
-    <p class="fiche-sous">${sous || '&nbsp;'}</p>
+    <p class="fiche-sous">${sous || '&nbsp;'}${p.sansAnnee && !p.millesime ? `${sous ? ' · ' : ''}sans année` : ''}</p>
+    ${anneeManque(p) ? `<button class="btn-ajout-annee" data-action="fiche-annee">${ico('memoire')}Ajouter l'année</button>` : ''}
     ${p.categorie === 'vin' || !p.categorie ? `<div class="couleurs fiche-couleurs">${boutonsCouleur(p.couleur, 'fiche-couleur')}</div>` : ''}
     ${goutee(p) ? '' : '<p class="etiquette-statut">Pas encore goûtée. Ton avis, une fois goûtée :</p>'}
     <div class="verdicts trois${goutee(p) ? ' selecteur' : ''}">${boutonsVerdict(p.verdict, 'fiche-verdict')}</div>
@@ -1425,7 +1580,7 @@ function listeSources(sources) {
 
 function blocService(p) {
   const titre = '<h3>Service et garde <span class="marque-ia">avec sources</span></h3>';
-  if (!(p.service && p.service.segments) && ficheEnAttente(p.id)) return `<div class="section">${titre}</div>`;
+  if (enPreparation(p, 'service')) return attenteFiche(p, titre, 'Claude cherche la carafe et la garde sur les sites spécialisés…');
   if (etat.iaServiceEnCours === p.id) {
     return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude fouille les sites spécialisés… (jusqu'à 30 secondes)</p></div>`;
   }
@@ -1462,7 +1617,7 @@ function blocAccords(p) {
   const as = p.accordsSources;
   const marque = !p.accords ? 'avec sources' : p.accordsCorriges ? 'corrigés par toi' : as ? 'avec sources' : 'sans sources';
   const titre = `<h3>Accords (IA) <span class="marque-ia">${marque}</span></h3>`;
-  if (!p.accords && ficheEnAttente(p.id)) return `<div class="section">${titre}</div>`;
+  if (enPreparation(p, 'accords')) return attenteFiche(p, titre, 'Les accords arrivent avec la dégustation…');
   if (etat.iaAccordsEnCours === p.id) {
     return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude regarde ce que suggèrent le producteur et la SAQ… (jusqu'à 30 secondes)</p></div>`;
   }
@@ -1500,7 +1655,7 @@ function blocDescription(p) {
     : !p.descriptionIA ? '<span class="marque-ia">corrigée par toi</span>'
     : ds ? '<span class="marque-ia">avec sources</span>' : '<span class="marque-ia">sans sources</span>';
   const titre = `<h3>Description (IA) ${marque}</h3>`;
-  if (!p.description && ficheEnAttente(p.id)) return attenteFiche(p, titre);
+  if (enPreparation(p, 'description')) return attenteFiche(p, titre, 'Claude cherche la dégustation chez le producteur, à la SAQ et chez les critiques…');
   if (etat.iaEnCours === p.id) {
     return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude fouille la fiche du producteur, la SAQ et les critiques… (jusqu'à 30 secondes)</p></div>`;
   }
@@ -1568,7 +1723,9 @@ function rendreReglages() {
       : `<input id="r-cle" class="champ-cle" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Colle ta clé ici (sk-ant-…)">
         <button class="btn btn-plein" data-action="ia-cle-enregistrer">Enregistrer la clé</button>`}
       <label class="bascule"><span>Claude lit l'étiquette et remplit le nom (une fraction de cent par photo)</span><input type="checkbox" id="r-lecture-ia"${PREF.get('lectureIA', true) ? ' checked' : ''}></label>
-      <label class="bascule"><span>Fiche automatique après l'ajout : description, accords, service et garde, avec sources (environ 2 à 3 ¢ par nouvelle bouteille)</span><input type="checkbox" id="r-fiche-auto"${PREF.get('ficheAuto', true) ? ' checked' : ''}></label>
+      <label class="bascule"><span>Fiche automatique après l'ajout : dégustation, accords, carafe et garde, cherchés avec sources par le modèle ci-dessous</span><input type="checkbox" id="r-fiche-auto"${PREF.get('ficheAuto', true) ? ' checked' : ''}></label>
+      ${Object.entries(PREF.get('coutFiches', {})).map(([m, c]) => `<div class="ligne-reglage"><span>Coût d'une fiche, ${esc((ia.MODELES[m] || m).split(' :')[0])}</span><span>${enSous(c.total / c.n)} en moyenne (${c.n})</span></div>`).join('')}
+      <p>Modèle pour les recherches (l'étiquette se lit toujours avec Haiku d'abord) :</p>
       <select id="r-modele">${Object.entries(ia.MODELES).map(([id, l]) => `<option value="${id}"${id === modeleIA ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
     </div>
     <div class="bloc">
@@ -1657,7 +1814,7 @@ async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
   const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'couleur', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'sources_accords', 'service_et_garde', 'a_la_maison', 'a_trouver', 'code_saq', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, COULEURS[p.couleur] || '', p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', p.codeSAQ || '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime || (p.sansAnnee ? 'sans année' : ''), CATEGORIES[p.categorie] || p.categorie, COULEURS[p.couleur] || '', p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', p.codeSAQ || '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1743,24 +1900,29 @@ async function lireRecu(fichier) {
   }
   const n = articles.reduce((s, x) => s + x.quantite, 0);
   feuille(`<h2>Reçu de la SAQ</h2><p>${bouteilles(n)} trouvée${n > 1 ? 's' : ''}. Décoche ce qui n'est pas pour ton cellier.</p>
-    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label></li>`).join('')}</ul>
+    ${articles.some(x => x.categorie === 'vin') ? '<p class="petit">Le reçu ne dit pas l\'année : écris-la si tu as la bouteille devant toi, la garde sera plus juste.</p>' : ''}
+    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label>${x.categorie === 'vin' ? `<input class="recu-annee" name="a${i}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Année" aria-label="Année de ${esc(x.nom)}">` : ''}</li>`).join('')}</ul>
     <button class="btn btn-plein" data-feuille="ajouter">${ico('verre')}Ajouter au cellier</button>
-    ${ficheAutoActive() ? '<p class="petit">Claude préparera ensuite la fiche de chaque nouvelle bouteille, une à la fois (environ 2 ¢ chacune).</p>' : ''}
+    ${ficheAutoActive() ? `<p class="petit">Claude préparera ensuite la fiche de chaque nouvelle bouteille, une à la fois${coutMoyen() ? ` (${coutMoyen()} chacune)` : ''}.</p>` : ''}
     <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
     ajouter: async v => {
       let ajoutees = 0;
       const nouvelles = [];
       for (const [i, x] of articles.entries()) {
         if (!v[`r${i}`]) continue;
-        const existant = etat.produits.find(p => (x.codeSAQ && p.codeSAQ === x.codeSAQ) || norm(p.nom) === norm(x.nom));
+        const annee = ia.anneeValide(v[`a${i}`]);
+        // Même vin, autre année : c'est une autre bouteille, avec sa propre garde.
+        const pareils = etat.produits.filter(p => (x.codeSAQ && p.codeSAQ === x.codeSAQ) || norm(p.nom) === norm(x.nom));
+        const existant = annee ? pareils.find(p => p.millesime === annee) || pareils.find(p => !p.millesime && !p.sansAnnee) : pareils[0];
         if (existant) {
           ajouterMaison(existant, x.quantite);
           if (x.codeSAQ && !existant.codeSAQ) existant.codeSAQ = x.codeSAQ;
+          if (annee && !existant.millesime) existant.millesime = annee;
           await persister(existant);
         } else {
           const t = maintenant();
           const p = {
-            id: uid(), nom: x.nom, producteur: '', millesime: '', note: '', categorie: x.categorie, couleur: x.couleur,
+            id: uid(), nom: x.nom, producteur: '', millesime: annee, note: '', categorie: x.categorie, couleur: x.couleur,
             description: '', descriptionIA: false, accords: '', verdict: null, codes: [], codeSAQ: x.codeSAQ, photoId: null, vignette: null,
             maison: x.quantite, creeLe: t, majLe: t, verdictLe: null, historique: [],
           };
@@ -1902,6 +2064,26 @@ const ACTIONS = {
     await enregistrerForm(el.dataset.verdict);
   },
   'form-couleur': el => { const f = etat.form; if (!f) return; f.couleur = f.couleur === el.dataset.c ? '' : el.dataset.c; majCouleursForm(); },
+  'form-annee': el => {
+    const f = etat.form;
+    if (!f) return;
+    if (el.dataset.a === 'sans') f.sansAnnee = !f.sansAnnee;
+    else { f.sansAnnee = false; f.millesime = el.dataset.a; $('#f-millesime').value = el.dataset.a; }
+    majAnneeForm();
+  },
+  'fiche-annee': () => {
+    const p = etat.parId.get(etat.courant);
+    if (!p) return;
+    demanderAnnee(p, async ({ annee, sans }) => {
+      if (!annee && !sans) return;
+      p.millesime = annee;
+      if (sans) p.sansAnnee = true; else delete p.sansAnnee;
+      p.majLe = maintenant();
+      await persister(p);
+      if (etat.ecran === 'fiche') rendreFiche();
+      proposerRefaire(p);
+    }, { recherche: false });
+  },
   'fiche-couleur': async el => {
     const p = etat.parId.get(etat.courant);
     if (!p) return;
@@ -2289,9 +2471,13 @@ function brancher() {
     majLiens();
   });
   for (const k of ['producteur', 'millesime', 'note', 'description', 'accords', 'categorie']) {
-    $('#f-' + k).addEventListener('input', e => { if (etat.form) etat.form[k] = e.target.value; });
+    $('#f-' + k).addEventListener('input', e => {
+      if (!etat.form) return;
+      etat.form[k] = e.target.value;
+      if (k === 'millesime') { if (e.target.value.trim()) etat.form.sansAnnee = false; majAnneeForm(); }
+    });
   }
-  $('#f-categorie').addEventListener('change', e => { if (etat.form) { etat.form.categorie = e.target.value; majCouleursForm(); } });
+  $('#f-categorie').addEventListener('change', e => { if (etat.form) { etat.form.categorie = e.target.value; majCouleursForm(); majAnneeForm(); } });
   $('#f-nom').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'nom'; });
   $('#f-producteur').addEventListener('focus', () => { if (etat.form) etat.form.cible = 'producteur'; });
   for (const id of ['#f-nom', '#f-producteur', '#f-millesime']) {
@@ -2364,6 +2550,8 @@ function brancher() {
 
 // ---------- Mises à jour de l'appli et hors-ligne ----------
 function rechargerSiCalme() {
+  // Jamais par-dessus une question ouverte, ni pendant une recherche déjà payée.
+  if (!$('#feuille').hidden || ficheEnCours || fileFiches.length) return;
   if (etat.majEnAttente && !etat.form && ['accueil', 'scan', 'carnet'].includes(etat.ecran)) location.reload();
 }
 

@@ -10,8 +10,9 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 - Accords (IA) hybrides : ce que suggèrent le producteur et la SAQ pour ce vin, adapté aux plats d'ici et complété par Claude; les lignes sourcées portent un numéro.
 - Lecture de l'étiquette par Claude (avec la clé) : nom, producteur, millésime et couleur remplis à partir de la photo. Sinon, lecture locale des mots de l'étiquette.
 - Couleur du vin (Rouge, Blanc, Rosé, Bulles) au formulaire et sur la fiche.
-- Fiche automatique (avec la clé) : après l'ajout, Claude remplit en un seul appel la description, les accords, le service et la garde, avec sources (Haiku et 3 recherches au plus).
-- Reçu de la SAQ en photo : les bouteilles du reçu entrent au cellier d'un coup.
+- Fiche automatique (avec la clé) : après l'ajout, Claude cherche avec le modèle choisi (Sonnet par défaut) la dégustation et les accords (3 recherches au plus), puis la carafe et la garde (4 au plus), avec sources. Le coût moyen réel par modèle s'affiche dans Réglages.
+- Année : visible sur le formulaire. Si Claude ne la lit pas, l'appli la demande une fois avant de lancer la recherche; si elle change après coup, elle propose de refaire la recherche.
+- Reçu de la SAQ en photo : les bouteilles du reçu entrent au cellier d'un coup. L'année de chaque vin s'écrit à côté (facultatif).
 - « Voir sur SAQ.com » : un simple lien qui retrouve la bouteille par son code-barres ou son code SAQ.
 - « Ça va avec mon plat? » et impressions dictées remises au propre.
 - Avis dicté : un bouton micro (reconnaissance vocale de Safari, ou le micro du clavier en secours); Claude met le texte au propre et propose l'avis, confirmé d'un toucher.

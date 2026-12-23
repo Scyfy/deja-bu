@@ -12,6 +12,28 @@ export const MODELE_DEFAUT = 'claude-sonnet-5-5';
 export const MODELE_RAPIDE = 'claude-haiku-5-5';
 const COULEUR_MOT = { rouge: 'rouge', blanc: 'blanc', rose: 'rosé', bulles: 'mousseux (bulles)' };
 const ligneCouleur = p => (COULEUR_MOT[p.couleur] ? `Couleur : ${COULEUR_MOT[p.couleur]}` : '');
+const ligneMillesime = p => (p.categorie && p.categorie !== 'vin' && !p.millesime ? '' : p.millesime ? `Millésime : ${p.millesime}`
+  : p.sansAnnee ? 'Millésime : aucun, la bouteille ne porte pas d\'année (assemblage non millésimé). Ne reproche pas l\'absence d\'année, et donne la garde à partir de l\'achat.'
+    : 'Millésime : inconnu. Dis à quel millésime se rapportent tes sources.');
+
+// Prix de l'API en $ US par million de jetons (vérifiés le 23 décembre 2026), pour afficher ce que coûte une fiche.
+const PRIX = {
+  'claude-sonnet-5-5': { entree: 2, ecriture: 2.5, lecture: 0.1, sortie: 10 },
+  'claude-sonnet-5-6': { entree: 2, ecriture: 2.5, lecture: 0.1, sortie: 10 },
+  'claude-haiku-5-5': { entree: 0.1, ecriture: 0.125, lecture: 0.01, sortie: 0.5 },
+};
+const PRIX_RECHERCHE = 0.01;
+
+/** Coût d'une réponse en $ US, d'après l'usage que l'API déclare. */
+export function coutDe(modele, usage) {
+  const x = PRIX[modele];
+  if (!x || !usage) return { cout: 0, recherches: 0 };
+  const entree = usage.input_tokens || 0, ecriture = usage.cache_creation_input_tokens || 0, lecture = usage.cache_read_input_tokens || 0;
+  // Haiku coûte cinq fois plus quand une demande dépasse 100 000 jetons.
+  const f = modele === 'claude-haiku-5-5' && entree + ecriture + lecture > 100000 ? 5 : 1;
+  const recherches = (usage.server_tool_use && usage.server_tool_use.web_search_requests) || 0;
+  return { cout: f * (entree * x.entree + ecriture * x.ecriture + lecture * x.lecture + (usage.output_tokens || 0) * x.sortie) / 1e6 + recherches * PRIX_RECHERCHE, recherches };
+}
 
 function versBase64(buffer) {
   const octets = new Uint8Array(buffer);
@@ -99,7 +121,11 @@ async function appelerBrut(cle, corps) {
     donnees = null;
     try { donnees = await rep.json(); } catch { /* corps vide */ }
   }
-  if (!rep.ok) throw new Error(messageErreur(rep.status, donnees));
+  if (!rep.ok) {
+    const err = new Error(messageErreur(rep.status, donnees));
+    err.statut = rep.status;
+    throw err;
+  }
   return donnees;
 }
 
@@ -120,8 +146,12 @@ const SITES_EXCLUS = ['pinterest.com', 'facebook.com', 'instagram.com', 'tiktok.
 async function rechercher(cle, corps) {
   const messages = [...corps.messages];
   let contenu = [];
+  let cout = 0, recherches = 0;
   for (let tour = 0; tour < 3; tour++) {
     const donnees = await appelerBrut(cle, { ...corps, messages });
+    const u = coutDe(corps.model, donnees && donnees.usage);
+    cout += u.cout;
+    recherches += u.recherches;
     contenu = contenu.concat((donnees && donnees.content) || []);
     if (!donnees || donnees.stop_reason !== 'pause_turn') break;
     // Recherche longue : on laisse Claude continuer là où il était rendu.
@@ -146,7 +176,7 @@ async function rechercher(cle, corps) {
     const erreur = contenu.find(b => b.type === 'web_search_tool_result' && b.content && b.content.type === 'web_search_tool_result_error');
     throw new Error(erreur ? `La recherche web n'a pas fonctionné (${erreur.content.error_code}) : réessaie plus tard.` : 'Rien trouvé de fiable pour ce vin : réessaie, ou vérifie le nom et le millésime.');
   }
-  return { segments, sources };
+  return { segments, sources, cout, recherches };
 }
 
 // ---------- Description : cherchée chez le producteur, la SAQ et les critiques, avec sources ----------
@@ -167,7 +197,7 @@ export async function decrire({ cle, modele, produit, photo }) {
   const lignes = [
     `Nom : ${produit.nom || '(inconnu, lis-le sur l\'étiquette)'}`,
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    ligneMillesime(produit),
     `Catégorie : ${produit.categorie || 'vin'}`,
     ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
@@ -210,7 +240,7 @@ export async function accords({ cle, modele, produit, photo }) {
   const lignes = [
     `Nom : ${produit.nom || '(inconnu, lis-le sur l\'étiquette)'}`,
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    ligneMillesime(produit),
     `Catégorie : ${produit.categorie || 'vin'}`,
     ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
@@ -245,7 +275,7 @@ export async function service({ cle, modele, produit }) {
   const lignes = [
     `Vin : ${produit.nom || '(nom inconnu)'}`,
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    ligneMillesime(produit),
     `Catégorie : ${produit.categorie || 'vin'}`,
     ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
@@ -319,12 +349,19 @@ export async function chasse({ cle, modele, plat, gout, image }) {
 const SYSTEME_ETIQUETTE = `Tu lis l'étiquette d'une bouteille photographiée pour remplir un carnet de dégustation.
 Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
 {"nom": "...", "producteur": "...", "millesime": "...", "couleur": "rouge", "categorie": "vin"}
-« nom » : le nom sous lequel on retrouverait cette bouteille à la SAQ, en casse normale (pas tout en majuscules) : le château ou le domaine, puis la cuvée s'il y en a une, sans le millésime ni la couleur. « producteur » : la maison, le domaine ou le négociant, s'il est écrit et différent du nom; sinon "". « millesime » : l'année sur l'étiquette, ou "". « couleur » : "rouge", "blanc", "rose" ou "bulles" (mousseux, champagne, crémant), selon l'étiquette, l'appellation et la couleur du vin ou de la bouteille; "" si tu ne peux pas savoir. « categorie » : "vin", "biere", "cidre" ou "autre".
+« nom » : le nom sous lequel on retrouverait cette bouteille à la SAQ, en casse normale (pas tout en majuscules) : le château ou le domaine, puis la cuvée s'il y en a une, sans le millésime ni la couleur. « producteur » : la maison, le domaine ou le négociant, s'il est écrit et différent du nom; sinon "". « millesime » : l'année de récolte (quatre chiffres). Cherche-la partout sur l'image, même en petits caractères : l'étiquette, la collerette, la contre-étiquette (« Récolte », « Vendange », « Vintage », « Cosecha », « Vendemmia », « Annata »). Ce n'est ni l'année de fondation de la maison (« depuis 1895 »), ni celle d'une médaille, ni la date de mise en bouteille, ni un numéro de lot. Si tu ne la vois pas, "". « couleur » : "rouge", "blanc", "rose" ou "bulles" (mousseux, champagne, crémant), selon l'étiquette, l'appellation et la couleur du vin ou de la bouteille; "" si tu ne peux pas savoir. « categorie » : "vin", "biere", "cidre" ou "autre".
 Ne devine jamais ce que tu ne lis pas : mets "". N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Une année plausible à quatre chiffres (pas dans le futur), ou "". */
+export function anneeValide(v) {
+  const a = (String(v || '').match(/\b(19|20)\d{2}\b/) || [''])[0];
+  return a && Number(a) <= new Date().getFullYear() ? a : '';
+}
 
 /** Lit l'étiquette sur la photo. photo : { donnees: ArrayBuffer, type }. Renvoie { nom, producteur, millesime, couleur, categorie }. */
 export async function lireEtiquette({ cle, modele, photo }) {
-  const image = await photoPourIa(photo);
+  // Image plus grande qu'ailleurs : l'année est souvent écrite en tout petit.
+  const image = await photoPourIa(photo, 1568);
   if (!image) throw new Error('Photo illisible.');
   const texte = await appeler(cle, {
     model: modele || MODELE_DEFAUT,
@@ -343,35 +380,30 @@ export async function lireEtiquette({ cle, modele, photo }) {
   return {
     nom: propre(o.nom, 80),
     producteur: propre(o.producteur, 80),
-    millesime: (String(o.millesime || '').match(/\b(19|20)\d{2}\b/) || [''])[0],
+    millesime: anneeValide(o.millesime),
     couleur: COULEUR_MOT[o.couleur] ? o.couleur : '',
     categorie: ['vin', 'biere', 'cidre', 'autre'].includes(o.categorie) ? o.categorie : '',
   };
 }
 
-// ---------- Fiche complète en un seul appel : description, accords, service et garde ----------
-const SYSTEME_FICHE = `Tu prépares la fiche d'une bouteille précise pour le carnet d'un amateur de vin québécois.
-Cherche sur le web, pour CE vin précis (producteur, cuvée, millésime) : la fiche technique du producteur sur son site officiel, la fiche du produit à la SAQ, et au besoin un critique ou un guide spécialisé (James Suckling, Wine Spectator, Decanter, Jancis Robinson, le Guide Hachette des vins, Chacun son vin). Trois recherches au plus. Évite les forums, les réseaux sociaux et les sites de vente sans contenu d'expert; Vivino seulement pour l'impression générale des buveurs, en le disant.
-Fais tes recherches d'abord, sans rien écrire avant. Ensuite, écris exactement trois parties, en français du Québec, chacune précédée de sa balise seule sur sa ligne, sans rien avant ni après :
+// ---------- Fiche automatique : dégustation et accords dans la même recherche ----------
+// Le service et la garde ont leur propre recherche (fonction service) : les sources ne sont pas les mêmes.
+const SYSTEME_DEGUSTATION = `Tu prépares la fiche d'une bouteille précise pour le carnet d'un amateur de vin québécois.
+Cherche sur le web ce qu'on dit de CE vin précis (producteur, cuvée, millésime) : ce que c'est, comment il goûte, et avec quoi on suggère de le servir.
+Sources à privilégier, dans cet ordre : la fiche technique du producteur sur son site officiel; la fiche du produit à la SAQ (notes de dégustation, pastille de goût, accords); les critiques et guides spécialisés (James Suckling, Wine Spectator, Decanter, Jancis Robinson, Vinous, Wine Enthusiast, Wine Advocate, le Guide Hachette des vins, La Revue du vin de France, Bettane+Desseauve, Chacun son vin). Vivino seulement pour l'impression générale des buveurs, en le disant. Évite les sites de vente sans contenu d'expert, les forums et les réseaux sociaux.
+Fais tes recherches d'abord, sans rien écrire avant. Ensuite, écris exactement deux parties, en français du Québec, chacune précédée de sa balise seule sur sa ligne, sans rien avant ni après :
 [DESCRIPTION]
-Trois ou quatre phrases : ce que c'est (région, appellation, cépages), le nez, la bouche, la structure. Résume dans tes propres mots et dis d'où ça vient (« selon le producteur… »). Ne recopie jamais une note de dégustation mot pour mot. Si tu ne trouves rien de fiable sur ce vin, commence par « Estimation : » et décris ce que l'appellation et le style laissent attendre.
+Trois ou quatre phrases, sur un ton naturel : ce que c'est (région, appellation, cépages), le nez, la bouche, la structure (corps, acidité, tanins, finale). C'est la partie la plus importante : sois précis sur CE vin, pas sur le style en général. Résume dans tes propres mots et dis d'où ça vient (« selon le producteur… », « James Suckling y trouve… »). Ne recopie jamais une note de dégustation mot pour mot. Une note de critique sur 100 seulement si elle est dans une source que tu cites. Si les sources parlent d'un autre millésime, dis-le. Si tu ne trouves rien de fiable pour ce vin, commence par « Estimation : » et décris ce que l'appellation, le style et l'étiquette laissent attendre.
 [ACCORDS]
 Exactement cinq lignes « Plat : raison courte » (la raison en moins de quinze mots) : un plat du quotidien au Québec (tourtière, ragoût de boulettes, pâté au saumon, sauce à spaghetti, poulet rôti, pizza maison et bien d'autres; pas le pâté chinois par défaut), trois plats pour recevoir, variés, puis un fromage québécois si possible. Pars de ce que suggèrent le producteur ou la SAQ quand tu le trouves, et dis-le dans la raison.
-[SERVICE]
-Exactement quatre lignes :
-Température : ...
-Carafe : ...
-Garde : ...
-Meilleur moment : ...
-Pour une ligne de service sans source fiable, commence le détail par « Estimation : ».
 N'invente jamais une source, un prix ni un chiffre. Pas de markdown. N'utilise jamais le tiret long ni le demi-tiret.`;
 
-/** Range les segments cités par partie ([DESCRIPTION], [ACCORDS], [SERVICE]), chacune avec ses propres sources. */
+/** Range les segments cités par partie ([DESCRIPTION], [ACCORDS]), chacune avec ses propres sources. */
 function decouperFiche(segments, sources) {
-  const parts = { DESCRIPTION: [], ACCORDS: [], SERVICE: [] };
+  const parts = { DESCRIPTION: [], ACCORDS: [] };
   let cur = null;
   for (const seg of segments) {
-    const re = /\[(DESCRIPTION|ACCORDS|SERVICE)\]/g;
+    const re = /\[(DESCRIPTION|ACCORDS)\]/g;
     let last = 0;
     let m;
     const morceaux = [];
@@ -396,8 +428,8 @@ function decouperFiche(segments, sources) {
   return out;
 }
 
-/** Description, accords, service et garde en un seul appel avec recherche web (Haiku par défaut). */
-export async function ficheComplete({ cle, modele, produit, photo }) {
+/** Description et accords en une seule recherche web. Renvoie { description, accords, cout, recherches }. */
+export async function degustation({ cle, modele, produit, photo }) {
   const contenu = [];
   const image = await photoPourIa(photo);
   if (image) contenu.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } });
@@ -405,7 +437,7 @@ export async function ficheComplete({ cle, modele, produit, photo }) {
   const lignes = [
     `Vin : ${produit.nom || '(nom inconnu, lis-le sur l\'étiquette)'}`,
     produit.producteur ? `Producteur : ${produit.producteur}` : '',
-    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    ligneMillesime(produit),
     `Catégorie : ${produit.categorie || 'vin'}`,
     ligneCouleur(produit),
     code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
@@ -414,9 +446,9 @@ export async function ficheComplete({ cle, modele, produit, photo }) {
   ].filter(Boolean);
   contenu.push({ type: 'text', text: lignes.join('\n') });
   const r = await rechercher(cle, {
-    model: modele || MODELE_RAPIDE,
+    model: modele || MODELE_DEFAUT,
     max_tokens: 3500,
-    system: SYSTEME_FICHE,
+    system: SYSTEME_DEGUSTATION,
     tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, blocked_domains: SITES_EXCLUS }],
     messages: [{ role: 'user', content: contenu }],
   });
@@ -424,9 +456,8 @@ export async function ficheComplete({ cle, modele, produit, photo }) {
   const texteDe = x => x.segments.map(y => y.t).join('');
   const description = { ...p.DESCRIPTION, texte: sansTirets(texteDe(p.DESCRIPTION)).replace(/\s+/g, ' ').trim() };
   const accords = { ...p.ACCORDS, texte: lignesAccords(sansTirets(texteDe(p.ACCORDS))) };
-  const service = p.SERVICE;
-  if (!description.texte && !accords.texte && !texteDe(service).trim()) throw new Error("Claude n'a pas rendu de fiche lisible : réessaie.");
-  return { description, accords, service };
+  if (!description.texte && !accords.texte) throw new Error("Claude n'a pas rendu de fiche lisible : réessaie.");
+  return { description, accords, cout: r.cout, recherches: r.recherches };
 }
 
 // ---------- Reçu de la SAQ en photo ----------

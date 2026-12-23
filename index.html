@@ -124,6 +124,11 @@
         </div>
       </div>
       <label class="champ"><span>Nom</span><input id="f-nom" type="text" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="Ex. Domaine du Bout, La Cuvée"></label>
+      <div id="form-annee" class="annee">
+        <label class="champ"><span>Année</span><input id="f-millesime" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="2022"></label>
+        <div id="form-annee-choix" class="annee-choix"></div>
+      </div>
+      <p id="form-annee-indice" class="annee-indice" hidden>Claude n'a pas vu l'année : touche-la, ou touche la photo pour prendre l'étiquette avant.</p>
       <div id="form-couleurs" class="couleurs"></div>
       <div id="form-liens" class="liens"></div>
       <p id="form-indice" class="indice">Un tap sur ton verdict et c'est noté.</p>
@@ -131,12 +136,9 @@
       <details id="form-plus" class="plus">
         <summary>Plus de détails <small>(facultatif)</small></summary>
         <label class="champ"><span>Producteur</span><input id="f-producteur" type="text" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="next"></label>
-        <div class="champ-duo">
-          <label class="champ"><span>Millésime</span><input id="f-millesime" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="2022"></label>
-          <label class="champ"><span>Catégorie</span>
-            <select id="f-categorie"><option value="vin">Vin</option><option value="biere">Bière</option><option value="cidre">Cidre</option><option value="autre">Autre</option></select>
-          </label>
-        </div>
+        <label class="champ"><span>Catégorie</span>
+          <select id="f-categorie"><option value="vin">Vin</option><option value="biere">Bière</option><option value="cidre">Cidre</option><option value="autre">Autre</option></select>
+        </label>
         <label class="champ"><span>Mes impressions</span><textarea id="f-note" rows="4" maxlength="2000" placeholder="Ce que t'en as pensé : nez, bouche, avec quoi, chez qui"></textarea></label>
         <label class="champ"><span>Description (IA)</span><textarea id="f-description" rows="4" maxlength="1500" placeholder="Le bouton « Proposer une description » de la fiche la remplit. Tu peux la corriger ici."></textarea></label>
         <label class="champ"><span>Accords (IA)</span><textarea id="f-accords" rows="5" maxlength="1200" placeholder="Une ligne par accord, sous la forme « Plat : pourquoi ». Le bouton de la fiche les propose."></textarea></label>
