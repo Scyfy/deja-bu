@@ -352,24 +352,35 @@ Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni ap
 « nom » : le nom sous lequel on retrouverait cette bouteille à la SAQ, en casse normale (pas tout en majuscules) : le château ou le domaine, puis la cuvée s'il y en a une, sans le millésime ni la couleur. « producteur » : la maison, le domaine ou le négociant, s'il est écrit et différent du nom; sinon "". « millesime » : l'année de récolte (quatre chiffres). Cherche-la partout sur l'image, même en petits caractères : l'étiquette, la collerette, la contre-étiquette (« Récolte », « Vendange », « Vintage », « Cosecha », « Vendemmia », « Annata »). Ce n'est ni l'année de fondation de la maison (« depuis 1895 »), ni celle d'une médaille, ni la date de mise en bouteille, ni un numéro de lot. Si tu ne la vois pas, "". « couleur » : "rouge", "blanc", "rose" ou "bulles" (mousseux, champagne, crémant), selon l'étiquette, l'appellation et la couleur du vin ou de la bouteille; "" si tu ne peux pas savoir. « categorie » : "vin", "biere", "cidre" ou "autre".
 Ne devine jamais ce que tu ne lis pas : mets "". N'utilise jamais le tiret long ni le demi-tiret.`;
 
+// Une bouteille entrée par un reçu porte un nom abrégé et n'a pas de code-barres : Claude la reconnaît dans la liste.
+const enListe = l => l.map((p, i) => `${i + 1}. ${[p.nom, p.producteur, p.millesime, COULEUR_MOT[p.couleur]].filter(Boolean).join(', ')}`).join('\n');
+const CONSIGNE_LISTE = `
+On te donne aussi la liste numérotée de bouteilles que la personne a déjà. Les noms viennent souvent d'un reçu de caisse : abrégés (« CH » pour Château, « DOM », « BORD SUP »), tronqués ou dans un autre ordre.
+Ajoute deux clés au JSON : "liste" et "peutEtre". « liste » : le numéro de la bouteille qui est ce vin (même producteur, même cuvée, même couleur), ou 0. Deux vins de la même maison sont deux vins différents; deux millésimes différents aussi, quand les deux années sont connues. « peutEtre » : si tu hésites, les numéros possibles, du plus au moins probable, trois au maximum; sinon [].`;
+const numeros = (o, n) => {
+  const bon = x => { const k = parseInt(x, 10); return Number.isInteger(k) && k >= 1 && k <= n ? k : 0; };
+  const sur = bon(o.liste);
+  return { liste: sur, peutEtre: [...new Set((Array.isArray(o.peutEtre) ? o.peutEtre : []).map(bon))].filter(k => k && k !== sur).slice(0, 3) };
+};
+
 /** Une année plausible à quatre chiffres (pas dans le futur), ou "". */
 export function anneeValide(v) {
   const a = (String(v || '').match(/\b(19|20)\d{2}\b/) || [''])[0];
   return a && Number(a) <= new Date().getFullYear() ? a : '';
 }
 
-/** Lit l'étiquette sur la photo. photo : { donnees: ArrayBuffer, type }. Renvoie { nom, producteur, millesime, couleur, categorie }. */
-export async function lireEtiquette({ cle, modele, photo }) {
+/** Lit l'étiquette sur la photo. photo : { donnees: ArrayBuffer, type }. Renvoie { nom, producteur, millesime, couleur, categorie, liste, peutEtre }. */
+export async function lireEtiquette({ cle, modele, photo, connues = [] }) {
   // Image plus grande qu'ailleurs : l'année est souvent écrite en tout petit.
   const image = await photoPourIa(photo, 1568);
   if (!image) throw new Error('Photo illisible.');
   const texte = await appeler(cle, {
     model: modele || MODELE_DEFAUT,
     max_tokens: 400,
-    system: SYSTEME_ETIQUETTE,
+    system: SYSTEME_ETIQUETTE + (connues.length ? CONSIGNE_LISTE : ''),
     messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-      { type: 'text', text: 'Lis cette étiquette.' },
+      { type: 'text', text: `Lis cette étiquette.${connues.length ? `\n\nBouteilles déjà là :\n${enListe(connues)}` : ''}` },
     ] }],
   });
   const m = texte.match(/\{[\s\S]*\}/);
@@ -383,6 +394,7 @@ export async function lireEtiquette({ cle, modele, photo }) {
     millesime: anneeValide(o.millesime),
     couleur: COULEUR_MOT[o.couleur] ? o.couleur : '',
     categorie: ['vin', 'biere', 'cidre', 'autre'].includes(o.categorie) ? o.categorie : '',
+    ...numeros(o, connues.length),
   };
 }
 
@@ -468,16 +480,16 @@ Un article par produit acheté (additionne les quantités d'un même produit). �
 Ignore les sacs, les consignes, les rabais, les taxes, les totaux et les lignes de paiement. Si la photo n'est pas un reçu lisible, réponds {"articles": []}. N'invente jamais un article. N'utilise jamais le tiret long ni le demi-tiret.`;
 
 /** Lit un reçu SAQ. photo : { donnees, type }. Renvoie [{ nom, codeSAQ, quantite, prix, couleur, categorie }]. */
-export async function lireRecu({ cle, modele, photo }) {
+export async function lireRecu({ cle, modele, photo, connues = [] }) {
   const image = await photoPourIa(photo, 1600);
   if (!image) throw new Error('Photo illisible.');
   const texte = await appeler(cle, {
     model: modele || MODELE_RAPIDE,
     max_tokens: 2000,
-    system: SYSTEME_RECU,
+    system: SYSTEME_RECU + (connues.length ? `\nOn te donne aussi la liste numérotée de vins déjà notés, avec leur nom complet. Ajoute à chaque article la clé "liste" : le numéro du vin de la liste qui est ce produit (même producteur, même cuvée, même couleur), ou 0 si tu n'es pas sûr.` : ''),
     messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-      { type: 'text', text: 'Lis ce reçu.' },
+      { type: 'text', text: `Lis ce reçu.${connues.length ? `\n\nVins déjà notés :\n${enListe(connues)}` : ''}` },
     ] }],
   });
   const m = texte.match(/\{[\s\S]*\}/);
@@ -490,6 +502,7 @@ export async function lireRecu({ cle, modele, photo }) {
     quantite: Math.max(1, Math.min(48, parseInt(a.quantite, 10) || 1)),
     prix: String(a.prix || '').slice(0, 12),
     millesime: anneeValide(a.millesime),
+    liste: numeros(a, connues.length).liste,
     couleur: COULEUR_MOT[a.couleur] ? a.couleur : '',
     categorie: ['vin', 'biere', 'cidre', 'autre'].includes(a.categorie) ? a.categorie : 'vin',
   })).filter(a => a.nom);

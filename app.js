@@ -5,7 +5,7 @@ import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 import * as dictee from './dictee.js';
 
-const VERSION = '0.14.1';
+const VERSION = '0.15.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -166,6 +166,34 @@ function ajouterMaison(p, n = 1) {
   if (p.maison > 0) p.envie = false;
   p.majLe = maintenant();
 }
+
+// ---------- Retrouver une bouteille entrée sans code-barres (reçu, mémoire) ----------
+// Le reçu donne un nom abrégé et un code SAQ, jamais le code-barres : au premier scan, on fait le lien une fois pour toutes.
+const sansCode = () => etat.produits.filter(p => p.nom && !(p.codes || []).length);
+const estDuRecu = p => !!p.codeSAQ && !(p.codes || []).length;
+const ABREGES = { ch: 'chateau', cht: 'chateau', dom: 'domaine', bdx: 'bordeaux', bord: 'bordeaux', st: 'saint', ste: 'sainte', cab: 'cabernet', sauv: 'sauvignon', chard: 'chardonnay' };
+const MOTS_VIDES = new Set(['de', 'des', 'du', 'la', 'le', 'les', 'et', 'en', 'di', 'del', 'vin', 'rouge', 'blanc', 'rose', 'chateau', 'domaine', 'ml', '750ml', '750']);
+const motsCles = t => norm(t).split(' ').map(m => ABREGES[m] || m).filter(m => m.length > 1 && !MOTS_VIDES.has(m) && !/^(19|20)\d{2}$/.test(m));
+/** De 0 à 1 : la part des mots du nom le plus court qu'on retrouve dans l'autre, abréviations comprises. */
+function ressemblance(a, b) {
+  const x = motsCles(a), y = motsCles(b);
+  if (!x.length || !y.length) return 0;
+  const [court, long] = x.length <= y.length ? [x, y] : [y, x];
+  const pareil = (m, n) => m === n || (Math.min(m.length, n.length) >= 3 && (m.startsWith(n) || n.startsWith(m)));
+  return court.filter(m => long.some(n => pareil(m, n))).length / court.length;
+}
+const nomComplet = p => `${p.nom || ''} ${p.producteur || ''}`;
+/** Classe une liste de bouteilles selon leur ressemblance avec quoi ({ nom, producteur, couleur, nomRecu }). */
+function parRessemblance(liste, quoi) {
+  const noms = x => [x.nom, nomComplet(x), x.nomRecu].filter(Boolean);
+  const note = p => {
+    const s = Math.max(0, ...noms(p).flatMap(a => noms(quoi).map(b => ressemblance(a, b))));
+    return p.couleur && quoi.couleur && p.couleur !== quoi.couleur ? s / 2 : s;
+  };
+  return liste.map(p => ({ p, s: note(p) })).sort((a, b) => b.s - a.s || nomDe(a.p).localeCompare(nomDe(b.p), 'fr'));
+}
+const detailCourt = p => [p.millesime, aMaison(p) ? `${p.maison} au cellier` : etiquette(p).mot].filter(Boolean).join(' · ');
+const ligneChoix = (p, nom = 'choix') => `<button class="lien-produit" data-feuille="${nom}" data-id="${esc(p.id)}">${vignette(p)}<span class="t"><span class="n deux">${esc(nomDe(p))}</span><span class="a">${esc(detailCourt(p))}</span></span></button>`;
 
 function rafraichir() { if (RENDUS[etat.ecran]) RENDUS[etat.ecran](); }
 
@@ -595,6 +623,7 @@ function ouvrirForm({ source, code = null, produit = null, cadre = null }) {
     categorie: modif ? produit.categorie || 'vin' : PREF.get('categorie', 'vin'),
     couleur: modif ? produit.couleur || '' : '',
     sansAnnee: modif ? !!produit.sansAnnee : false,
+    candidats: [],
     anneeDemandee: false,
     verdict: modif ? produit.verdict : null,
     photo: null,
@@ -730,7 +759,7 @@ function demanderAnnee(p, suite, { recherche = true } = {}) {
 function proposerRefaire(p) {
   const servi = !!(p.service && p.service.segments && p.service.segments.length);
   if (!PREF.get('cleIA', '') || !(servi || (p.description && p.descriptionIA))) return;
-  const quoi = p.millesime ? `le millésime ${esc(p.millesime)}` : 'une bouteille sans année';
+  const quoi = p.millesime ? `le millésime ${esc(p.millesime)}` : p.sansAnnee ? 'une bouteille sans année' : `« ${esc(nomDe(p))} »`;
   feuille(`<h2>Refaire la recherche?</h2>
     <p>La dégustation, la carafe et la garde ont été cherchées avant ce changement. Claude peut les refaire pour ${quoi}.</p>
     <button class="btn btn-plein" data-feuille="oui">${ico('recherche')}Refaire la recherche</button>
@@ -766,16 +795,59 @@ function majLiens() {
   const el = $('#form-liens');
   if (!f || f.mode === 'modifier') { el.innerHTML = ''; return; }
   const q = norm(f.nom);
-  if (q.length < 3) { el.innerHTML = ''; return; }
-  const mots = q.split(' ');
-  const trouves = etat.produits.filter(p => mots.every(m => norm(`${p.nom} ${p.producteur || ''}`).includes(m))).slice(0, 3);
-  if (!trouves.length) { el.innerHTML = ''; return; }
-  const action = f.code ? 'Toucher pour y associer ce code' : 'Déjà là : toucher pour ouvrir la fiche';
-  el.innerHTML = `<div class="liens-titre">Déjà dans tes vins?</div>` + trouves.map(p => `
+  const trouves = f.candidats.map(id => etat.parId.get(id)).filter(Boolean);
+  if (q.length >= 3) {
+    const mots = q.split(' ');
+    trouves.push(...etat.produits.filter(p => mots.every(m => norm(nomComplet(p)).includes(m))));
+    if (f.code) trouves.push(...parRessemblance(sansCode(), f).filter(x => x.s > 0.5).map(x => x.p));
+  }
+  const uniques = [...new Set(trouves)].slice(0, 3);
+  const reste = f.code ? sansCode().length : 0;
+  const action = p => (f.code ? `Touche si c'est elle · ${detailCourt(p)}` : 'Déjà là : toucher pour ouvrir la fiche');
+  el.innerHTML = (uniques.length ? `<div class="liens-titre">Déjà dans tes vins?</div>` + uniques.map(p => `
     <button class="lien-produit" data-action="form-lien" data-id="${esc(p.id)}">${vignette(p)}
-      <span class="t"><span class="n">${esc(nomDe(p))}</span><span class="a">${action}</span></span>
-      ${pastille(p)}
-    </button>`).join('');
+      <span class="t"><span class="n${f.code ? ' deux' : ''}">${esc(nomDe(p))}</span><span class="a">${esc(action(p))}</span></span>
+      ${f.code ? '' : pastille(p)}
+    </button>`).join('') : '')
+    + (reste ? `<button class="btn-texte lien-sans-code" data-action="form-choisir">${ico('verre')}${uniques.length ? 'Une autre de mes bouteilles' : 'Déjà entrée par un reçu? La choisir'}</button>` : '');
+}
+
+/** Claude reconnaît une bouteille déjà là : on confirme d'un toucher, puis le code-barres y reste attaché. */
+function proposerMeme(p) {
+  const f = etat.form;
+  const autreNom = estDuRecu(p) && f.nom && norm(f.nom) !== norm(p.nom);
+  feuille(`<h2>C'est celle-ci?</h2>
+    <div class="meme"><small>Devant toi</small><b>${esc(f.nomEmprunte || !f.nom ? 'Étiquette avant pas vue' : f.nom)}</b><span>${esc([f.producteur, f.millesime].filter(Boolean).join(' · '))}</span></div>
+    <div class="meme"><small>${aMaison(p) ? 'Dans ton cellier' : 'Dans tes vins'}</small><b>${esc(nomDe(p))}</b><span>${esc(detailCourt(p))}</span></div>
+    ${autreNom ? '<label class="bascule"><span>Garder le nom de l\'étiquette, plus clair que celui du reçu</span><input type="checkbox" name="nom" checked></label>' : ''}
+    <button class="btn btn-plein" data-feuille="oui">Oui, c'est elle</button>
+    <button class="btn btn-contour" data-feuille="autre">Non, c'est une autre bouteille</button>`, {
+    oui: v => { if (etat.form === f) lierAuProduit(p.id, { prendreNom: !!v.nom }); },
+    autre: () => { if (etat.form !== f) return; f.candidats = f.candidats.filter(id => id !== p.id);
+      if (f.nomEmprunte) {
+        // Le nom venait de la bouteille refusée : on l'enlève et on demande l'étiquette avant.
+        f.nomEmprunte = false;
+        f.nom = '';
+        $('#f-nom').value = '';
+        f.autoRate = true;
+        f.ocrEtat = 'aucun';
+        majSuggestions();
+        setEtape('photo');
+      }
+      majLiens(); },
+  });
+}
+
+function choisirSansCode() {
+  const f = etat.form;
+  if (!f) return;
+  lireChamps();
+  feuille(`<h2>Laquelle est-ce?</h2>
+    <p class="petit">Tes bouteilles sans code-barres. Le code s'y attache, et le prochain scan l'ouvrira directement.</p>
+    <div class="liste-choix">${parRessemblance(sansCode(), f).map(x => ligneChoix(x.p)).join('')}</div>
+    <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+    choix: (v, b) => { if (etat.form === f) lierAuProduit(b.dataset.id); },
+  });
 }
 
 function lireChamps() {
@@ -843,11 +915,18 @@ async function recevoirPhoto(source, { auto = false } = {}) {
       // Une image plus nette que celle qu'on garde : l'année est souvent écrite en tout petit.
       const nette = Math.max(source.width, source.height) > 1280 ? (await compresser(source, 1568)).blob : blob;
       const photoIa = { donnees: await nette.arrayBuffer(), type: nette.type };
-      let lu = await ia.lireEtiquette({ cle, modele: ia.MODELE_RAPIDE, photo: photoIa });
+      const connues = f.mode === 'creer' && f.code ? sansCode().slice(0, 80) : [];
+      let lu = await ia.lireEtiquette({ cle, modele: ia.MODELE_RAPIDE, photo: photoIa, connues });
       // Haiku d'abord (près de 20 fois moins cher); le modèle choisi seulement s'il ne reconnaît pas la bouteille.
       const modeleChoisi = PREF.get('modeleIA', ia.MODELE_DEFAUT);
-      if (!lu.nom && modeleChoisi !== ia.MODELE_RAPIDE && etat.form === f && f.jeton === jeton) lu = await ia.lireEtiquette({ cle, modele: modeleChoisi, photo: photoIa });
+      if (!lu.nom && !lu.liste && modeleChoisi !== ia.MODELE_RAPIDE && etat.form === f && f.jeton === jeton) lu = await ia.lireEtiquette({ cle, modele: modeleChoisi, photo: photoIa, connues });
       if (etat.form !== f || f.jeton !== jeton) return;
+      // Deux années connues et différentes : ce n'est pas la même bouteille.
+      const memeAnnee = p => p && !(lu.millesime && p.millesime && lu.millesime !== p.millesime);
+      const reconnue = lu.liste && memeAnnee(connues[lu.liste - 1]) ? connues[lu.liste - 1] : null;
+      f.candidats = [reconnue, ...lu.peutEtre.map(k => connues[k - 1]).filter(memeAnnee)].filter(Boolean).map(p => p.id);
+      f.nomEmprunte = !lu.nom && !!reconnue;
+      if (f.nomEmprunte) lu.nom = reconnue.nom;
       if (lu.nom) {
         // On ne touche jamais à ce que tu as déjà tapé.
         const remplir = (champ, cleF, v) => { if (v && !$(champ).value.trim()) { $(champ).value = v; f[cleF] = v; } };
@@ -862,6 +941,8 @@ async function recevoirPhoto(source, { auto = false } = {}) {
         majCouleursForm();
         majLiens();
         if (document.activeElement === $('#f-nom')) $('#f-nom').blur();
+        lireChamps();
+        if (reconnue && etat.ecran === 'form' && $('#feuille').hidden) proposerMeme(reconnue);
         return;
       }
     } catch (e) {
@@ -980,24 +1061,41 @@ function terminerForm(f, p, quoi) {
   montrerVerdict(p.id);
 }
 
-async function lierAuProduit(id) {
+async function lierAuProduit(id, { prendreNom = null } = {}) {
   const f = etat.form;
   const p = etat.parId.get(id);
   if (!f || !p) return;
   if (!f.code) { etat.form = null; ouvrirFiche(id, 'carnet'); return; }
+  lireChamps();
+  const duRecu = estDuRecu(p);
+  const dejaComptee = duRecu && aMaison(p);
   if (!(p.codes || []).includes(f.code)) p.codes = [...(p.codes || []), f.code];
+  // La fiche se complète avec ce que l'étiquette dit de plus que le reçu, sans toucher à ce que tu as corrigé.
+  const intact = !p.nomRecu || p.nomRecu === p.nom;
+  if (f.nom && norm(f.nom) !== norm(p.nom) && !f.nomEmprunte && (prendreNom === null ? duRecu && intact && /^ia-/.test(f.ocrEtat) : prendreNom)) { p.nomRecu = p.nomRecu || p.nom; p.nom = f.nom; }
+  if (f.producteur && !p.producteur) p.producteur = f.producteur;
+  if (f.couleur && !p.couleur) p.couleur = f.couleur;
+  const anneeNeuve = !p.millesime && !p.sansAnnee && !!(f.millesime || f.sansAnnee);
+  if (anneeNeuve) { if (f.millesime) p.millesime = f.millesime; else p.sansAnnee = true; }
+  if (f.note) p.note = [p.note, f.note].filter(Boolean).join('\n');
   const photos = [];
   if (f.photo && !p.photoId) { p.photoId = p.id; p.vignette = f.vignette; photos.push(await photoPourBd(p.photoId, f.photo.blob)); }
-  if (etat.rafale && etat.rafaleCellier) { ajouterMaison(p, 1); etat.rafaleCompte += 1; }
+  if (etat.rafale && etat.rafaleCellier) {
+    // Entrée par le reçu, elle est déjà comptée : ce premier scan ne fait qu'attacher le code.
+    if (!dejaComptee) ajouterMaison(p, 1);
+    etat.rafaleCompte += 1;
+  }
   p.majLe = maintenant();
   await persister(p, photos);
-  if (!etat.rafale) toast('Code associé à la fiche.');
-  terminerForm(f, p, 'Associé');
+  const enRafale = etat.rafale;
+  if (!enRafale) toast('Code-barres attaché : le prochain scan ouvrira cette fiche.', 3200);
+  terminerForm(f, p, dejaComptee ? 'Déjà comptée' : 'Associé');
+  if (!enRafale && (anneeNeuve || /^\s*Estimation\s*:/i.test(p.description || ''))) proposerRefaire(p);
 }
 
 // ---------- Rendu : carnet ----------
 function texteRecherche(p) {
-  return norm([p.nom, p.producteur, p.note, p.description, p.accords, p.millesime, CATEGORIES[p.categorie], COULEURS[p.couleur], p.codeSAQ, (p.codes || []).join(' ')].join(' '));
+  return norm([p.nom, p.producteur, p.note, p.description, p.accords, p.millesime, CATEGORIES[p.categorie], COULEURS[p.couleur], p.codeSAQ, p.nomRecu, (p.codes || []).join(' ')].join(' '));
 }
 
 function filtrerTexte() {
@@ -1522,6 +1620,7 @@ function rendreFiche() {
       ${p.codeSAQ ? `<p class="petit" style="margin:6px 0 0">Code SAQ : ${esc(p.codeSAQ)}</p>` : ''}
       <button class="btn btn-contour btn-large" style="margin-top:10px" data-action="fiche-ajouter-code">${ico('code')}Ajouter un code-barres</button>
       <p class="petit" style="margin:6px 0 0">Un même vin peut changer de code d'un millésime à l'autre. Touche un code pour le retirer.</p>
+      ${etat.produits.length > 1 ? `<button class="btn btn-contour btn-large" style="margin-top:12px" data-action="fiche-fusionner">Fusionner avec une fiche en double</button>` : ''}
     </div>
     <div class="section"><h3>Historique</h3><ul class="historique">${hist}</ul><p class="petit">Ajouté le ${dateCourte(p.creeLe)}</p></div>
     </details>
@@ -1878,6 +1977,65 @@ function toast(html, ms = 2400) {
   minuterieToast = setTimeout(() => t.classList.remove('visible'), ms);
 }
 
+// ---------- Fusionner deux fiches du même vin ----------
+function choisirDoublon(p) {
+  if (!p) return;
+  const autres = parRessemblance(etat.produits.filter(x => x.id !== p.id), p).slice(0, 40).map(x => x.p);
+  if (!autres.length) { toast('Aucune autre bouteille à fusionner.'); return; }
+  feuille(`<h2>Quelle est l'autre fiche?</h2>
+    <p class="petit">Choisis la fiche en double de « ${esc(nomDe(p))} ». Les plus ressemblantes sont en haut.</p>
+    <div class="liste-choix">${autres.map(x => ligneChoix(x)).join('')}</div>
+    <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+    choix: (v, b) => confirmerFusion(p, etat.parId.get(b.dataset.id)),
+  });
+}
+
+function confirmerFusion(p, q) {
+  if (!p || !q) return;
+  const compte = Math.max(p.maison || 0, q.maison || 0);
+  feuille(`<h2>Une seule fiche?</h2>
+    <div class="meme"><b>${esc(nomDe(p))}</b><span>${esc(detailCourt(p))}</span></div>
+    <div class="meme"><b>${esc(nomDe(q))}</b><span>${esc(detailCourt(q))}</span></div>
+    <label class="champ"><span>Combien en as-tu à la maison, en tout?</span><input name="compte" type="text" inputmode="numeric" maxlength="3" value="${compte}"></label>
+    <p class="petit">Le code-barres, le code SAQ, la photo, tes avis et tes impressions sont réunis. La deuxième fiche disparaît : ça ne se défait pas.</p>
+    <button class="btn btn-plein" data-feuille="oui">Fusionner</button>
+    <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+    oui: async v => { await fusionner(p, q, Math.max(0, parseInt(v.compte, 10) || 0)); },
+  }, { haut: true });
+}
+
+/** Tout va dans p; q disparaît. Rien de ce que p contient déjà n'est écrasé, sauf un nom de reçu par celui de l'étiquette. */
+async function fusionner(p, q, compte) {
+  const photos = [];
+  if (!p.photoId && q.photoId) {
+    const ph = await bd.lirePhoto(q.photoId);
+    if (ph) { p.photoId = p.id; p.vignette = q.vignette; photos.push({ ...ph, id: p.id }); }
+  }
+  if (estDuRecu(p) && (q.codes || []).length && q.nom) { p.nomRecu = p.nomRecu || p.nom; p.nom = q.nom; }
+  else if (!p.nom) p.nom = q.nom;
+  else if (estDuRecu(q)) p.nomRecu = p.nomRecu || q.nom;
+  p.codes = [...new Set([...(p.codes || []), ...(q.codes || [])])];
+  for (const k of ['producteur', 'couleur', 'codeSAQ', 'nomRecu']) if (!p[k] && q[k]) p[k] = q[k];
+  if (!p.millesime && q.millesime) { p.millesime = q.millesime; delete p.sansAnnee; }
+  p.note = [...new Set([p.note, q.note].filter(Boolean))].join('\n');
+  if (!p.description && q.description) { p.description = q.description; p.descriptionIA = q.descriptionIA; if (q.descriptionSourcee) p.descriptionSourcee = q.descriptionSourcee; }
+  if (!p.accords && q.accords) { p.accords = q.accords; if (q.accordsSources) p.accordsSources = q.accordsSources; if (q.accordsCorriges) p.accordsCorriges = true; }
+  if (serviceVide(p) && !serviceVide(q)) p.service = q.service;
+  if (goutee(q) && (!goutee(p) || (q.verdictLe || '') > (p.verdictLe || ''))) { p.verdict = q.verdict; p.verdictLe = q.verdictLe; }
+  p.historique = [...(p.historique || []), ...(q.historique || [])].sort((a, b) => String(a.d).localeCompare(String(b.d))).slice(-20);
+  if (q.creeLe && (!p.creeLe || q.creeLe < p.creeLe)) p.creeLe = q.creeLe;
+  p.maison = compte;
+  p.envie = !compte && !!(p.envie || q.envie);
+  p.majLe = maintenant();
+  // On écrit la fiche réunie avant d'enlever l'autre : une panne au milieu ne perd rien.
+  await persister(p, photos);
+  await bd.supprimer(q);
+  etat.produits = etat.produits.filter(x => x.id !== q.id);
+  indexer();
+  toast('Fusionnées en une seule fiche.', 3000);
+  ouvrirFiche(p.id);
+}
+
 function toastVerdict(p, prefixe) {
   toast(`${pastille(p)}<span>${esc(prefixe)} : ${esc(nomDe(p))}</span>`, 2600);
 }
@@ -1889,7 +2047,13 @@ async function lireRecu(fichier) {
   let articles;
   try {
     const { blob } = await compresser(await fichierVersImage(fichier), 1800);
-    articles = await ia.lireRecu({ cle, photo: { donnees: await blob.arrayBuffer(), type: blob.type } });
+    // Les vins déjà notés sans code SAQ : Claude dit lesquels sont sur le reçu, malgré le nom abrégé.
+    const connues = etat.produits.filter(p => p.nom && !p.codeSAQ).slice(0, 120);
+    articles = await ia.lireRecu({ cle, connues, photo: { donnees: await blob.arrayBuffer(), type: blob.type } });
+    for (const x of articles) {
+      const connu = etat.produits.some(p => (x.codeSAQ && p.codeSAQ === x.codeSAQ) || norm(p.nom) === norm(x.nom));
+      x.meme = !connu && x.liste ? connues[x.liste - 1] : null;
+    }
   } catch (e) {
     feuille(`<h2>Reçu de la SAQ</h2><p class="erreur-ia">${esc(e.message || e)}</p><button class="btn btn-contour" data-feuille="non">Fermer</button>`, {});
     return;
@@ -1901,7 +2065,7 @@ async function lireRecu(fichier) {
   const n = articles.reduce((s, x) => s + x.quantite, 0);
   feuille(`<h2>Reçu de la SAQ</h2><p>${bouteilles(n)} trouvée${n > 1 ? 's' : ''}. Décoche ce qui n'est pas pour ton cellier.</p>
     ${articles.some(x => x.categorie === 'vin') ? '<p class="petit">Le reçu ne dit presque jamais l\'année : écris-la si tu as la bouteille devant toi, la garde sera plus juste.</p>' : ''}
-    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label>${x.categorie === 'vin' ? `<input class="recu-annee" name="a${i}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Année" value="${esc(x.millesime)}" aria-label="Année de ${esc(x.nom)}">` : ''}</li>`).join('')}</ul>
+    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label>${x.categorie === 'vin' ? `<input class="recu-annee" name="a${i}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Année" value="${esc(x.millesime)}" aria-label="Année de ${esc(x.nom)}">` : ''}${x.meme ? `<label class="meme-recu"><input type="checkbox" name="m${i}" checked><span>Même vin que « ${esc(nomDe(x.meme))} », déjà noté</span></label>` : ''}</li>`).join('')}</ul>
     <button class="btn btn-plein" data-feuille="ajouter">${ico('verre')}Ajouter au cellier</button>
     ${ficheAutoActive() ? `<p class="petit">Claude préparera ensuite la fiche de chaque nouvelle bouteille, une à la fois${coutMoyen() ? ` (${coutMoyen()} chacune)` : ''}.</p>` : ''}
     <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
@@ -1912,18 +2076,19 @@ async function lireRecu(fichier) {
         if (!v[`r${i}`]) continue;
         const annee = ia.anneeValide(v[`a${i}`]);
         // Même vin, autre année : c'est une autre bouteille, avec sa propre garde.
-        const pareils = etat.produits.filter(p => (x.codeSAQ && p.codeSAQ === x.codeSAQ) || norm(p.nom) === norm(x.nom));
+        const pareils = etat.produits.filter(p => (x.codeSAQ && p.codeSAQ === x.codeSAQ) || norm(p.nom) === norm(x.nom) || (x.meme && v[`m${i}`] && p.id === x.meme.id));
         const existant = annee ? pareils.find(p => p.millesime === annee) || pareils.find(p => !p.millesime && !p.sansAnnee) : pareils[0];
         if (existant) {
           ajouterMaison(existant, x.quantite);
           if (x.codeSAQ && !existant.codeSAQ) existant.codeSAQ = x.codeSAQ;
           if (annee && !existant.millesime) existant.millesime = annee;
+          if (!existant.nomRecu && norm(existant.nom) !== norm(x.nom)) existant.nomRecu = x.nom;
           await persister(existant);
         } else {
           const t = maintenant();
           const p = {
             id: uid(), nom: x.nom, producteur: '', millesime: annee, note: '', categorie: x.categorie, couleur: x.couleur,
-            description: '', descriptionIA: false, accords: '', verdict: null, codes: [], codeSAQ: x.codeSAQ, photoId: null, vignette: null,
+            description: '', descriptionIA: false, accords: '', verdict: null, codes: [], codeSAQ: x.codeSAQ, nomRecu: x.nom, photoId: null, vignette: null,
             maison: x.quantite, creeLe: t, majLe: t, verdictLe: null, historique: [],
           };
           await persister(p);
@@ -2097,6 +2262,8 @@ const ACTIONS = {
   'form-enregistrer': async () => { if (etat.form) await enregistrerForm(etat.form.verdict); },
   'form-ranger': async el => { if (etat.form && etat.form.mode === 'creer') await enregistrerForm(null, el.dataset.ou); },
   'form-lien': async el => lierAuProduit(el.dataset.id),
+  'form-choisir': () => choisirSansCode(),
+  'fiche-fusionner': () => choisirDoublon(etat.parId.get(etat.courant)),
   'puce': el => {
     const f = etat.form;
     if (!f) return;

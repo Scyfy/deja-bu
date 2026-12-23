@@ -13,6 +13,7 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 - Fiche automatique (avec la clé) : après l'ajout, Claude cherche avec le modèle choisi (Sonnet par défaut) la dégustation et les accords (3 recherches au plus), puis la carafe et la garde (4 au plus), avec sources. Le coût moyen réel par modèle s'affiche dans Réglages.
 - Année : visible sur le formulaire. Si Claude ne la lit pas, l'appli la demande une fois avant de lancer la recherche; si elle change après coup, elle propose de refaire la recherche.
 - Reçu de la SAQ en photo : les bouteilles du reçu entrent au cellier d'un coup. L'année de chaque vin s'écrit à côté (facultatif).
+- Du reçu au code-barres : au premier scan d'une bouteille entrée par un reçu, Claude (Haiku) la reconnaît dans la liste malgré le nom abrégé; on confirme d'un toucher et le code-barres y reste attaché. Sans clé, l'appli propose les noms ressemblants. Deux fiches du même vin se fusionnent depuis la fiche.
 - « Voir sur SAQ.com » : un simple lien qui retrouve la bouteille par son code-barres ou son code SAQ.
 - « Ça va avec mon plat? » et impressions dictées remises au propre.
 - Avis dicté : un bouton micro (reconnaissance vocale de Safari, ou le micro du clavier en secours); Claude met le texte au propre et propose l'avis, confirmé d'un toucher.

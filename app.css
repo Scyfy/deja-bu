@@ -475,7 +475,7 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .reponse-plat.eviter { border-left-color: var(--pas-aime); }
 .liste-recu { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .liste-recu label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
-.liste-recu li { display: flex; gap: 8px; align-items: stretch; }
+.liste-recu li { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
 .liste-recu label { flex: 1; min-width: 0; }
 .liste-recu label input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--vin-clair); }
 .liste-recu span { display: flex; flex-direction: column; gap: 2px; }
@@ -517,3 +517,17 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 .recu-annee { flex: none; width: 76px; text-align: center; padding: 0 6px; }
 .btn-ajout-annee { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border-radius: 99px; border: 1.5px dashed var(--correct); color: var(--texte); font-size: 15px; font-weight: 600; }
 .btn-ajout-annee svg { width: 18px; height: 18px; }
+
+/* ---------- v0.15 : retrouver une bouteille du reçu, fusionner ---------- */
+.lien-sans-code { justify-content: flex-start; font-size: 15px; padding: 4px 0; }
+.lien-sans-code svg { width: 18px; height: 18px; }
+.lien-produit .n.deux { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.liste-choix { display: grid; gap: 6px; max-height: 52vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.liste-choix .lien-produit { background: var(--surface-2); min-height: 56px; }
+.meme { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); }
+.meme small { font-size: 13px; color: var(--texte-doux); }
+.meme b { font-family: var(--serif); font-size: 19px; }
+.meme span { font-size: 15px; color: var(--texte-doux); }
+.meme span:empty { display: none; }
+.liste-recu label.meme-recu { flex: 1 0 100%; padding: 4px 12px 8px; background: none; font-size: 14px; color: var(--texte-doux); align-items: center; }
+.liste-recu label.meme-recu input { margin-top: 0; }
