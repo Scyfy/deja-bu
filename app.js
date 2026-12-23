@@ -5,7 +5,7 @@ import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 import * as dictee from './dictee.js';
 
-const VERSION = '0.13.0';
+const VERSION = '0.13.1';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {

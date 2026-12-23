@@ -5,6 +5,7 @@ const URL_API = 'https://api.anthropic.com/v1/messages';
 
 export const MODELES = {
   'claude-sonnet-5-5': 'Sonnet 5.5 : plus calé en vin (recommandé)',
+  'claude-sonnet-5-6': 'Sonnet 5.6 : la plus récente, même prix (à l\'essai)',
   'claude-haiku-5-5': 'Haiku 5.5 : économique, un peu moins précis',
 };
 export const MODELE_DEFAUT = 'claude-sonnet-5-5';
@@ -57,6 +58,12 @@ const SANS_REFLEXION = {
   'claude-sonnet-5-5': { type: 'between_tools' },
   'claude-haiku-5-5': { type: 'disabled' },
 };
+// Sonnet 5.6 réfléchit toujours (réflexion adaptative, impossible à couper, effort moyen par défaut) :
+// on n'envoie aucun réglage de réflexion, et on lui laisse de la place, car sa réflexion compte dans max_tokens.
+// Seuls les jetons vraiment produits sont facturés : un plafond plus haut ne coûte rien de plus.
+const PLANCHER_JETONS = {
+  'claude-sonnet-5-6': 4000,
+};
 
 async function envoyer(cle, corps) {
   try {
@@ -78,6 +85,8 @@ async function envoyer(cle, corps) {
 
 async function appelerBrut(cle, corps) {
   if (!navigator.onLine) throw new Error('Il faut Internet pour ça.');
+  const plancher = PLANCHER_JETONS[corps.model];
+  if (plancher && corps.max_tokens < plancher) corps = { ...corps, max_tokens: plancher };
   const reflexion = SANS_REFLEXION[corps.model];
   let demande = reflexion ? { ...corps, thinking: reflexion } : corps;
   let rep = await envoyer(cle, demande);
