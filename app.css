@@ -465,3 +465,17 @@ body[data-ecran="carnet"][data-onglet="cellier"] .o-cellier svg { color: var(--v
 @media (min-width: 700px) { .vins-bas { max-width: 640px; margin: 0 auto; } }
 .details-tech { margin-top: 6px; }
 .details-tech > summary { font-size: 16px; color: var(--texte-doux); padding: 12px 0; }
+
+/* ---------- v0.12 : plat du soir, reçu, lien SAQ ---------- */
+.plat-soir { display: flex; gap: 8px; margin: 2px 0 10px; }
+.plat-soir input { flex: 1; min-width: 0; min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--ligne); background: var(--surface); color: var(--texte); font-size: 16px; }
+.plat-soir .btn { flex: none; min-height: 46px; padding: 0 14px; }
+.reponse-plat { margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border-left: 4px solid var(--correct); font-size: 16px; line-height: 1.45; }
+.reponse-plat.bon { border-left-color: var(--aime); }
+.reponse-plat.eviter { border-left-color: var(--pas-aime); }
+.liste-recu { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.liste-recu label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.liste-recu input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--vin-clair); }
+.liste-recu span { display: flex; flex-direction: column; gap: 2px; }
+.liste-recu small { color: var(--texte-doux); font-size: 14px; }
+.lien-saq { margin: 2px 0 6px; text-decoration: none; }

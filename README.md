@@ -10,6 +10,10 @@ Carnet de dégustation personnel : scanne une bouteille, et sache tout de suite 
 - Accords (IA) hybrides : ce que suggèrent le producteur et la SAQ pour ce vin, adapté aux plats d'ici et complété par Claude; les lignes sourcées portent un numéro.
 - Lecture de l'étiquette par Claude (avec la clé) : nom, producteur, millésime et couleur remplis à partir de la photo. Sinon, lecture locale des mots de l'étiquette.
 - Couleur du vin (Rouge, Blanc, Rosé, Bulles) au formulaire et sur la fiche.
+- Fiche automatique (avec la clé) : après l'ajout, Claude remplit en un seul appel la description, les accords, le service et la garde, avec sources (Haiku et 3 recherches au plus).
+- Reçu de la SAQ en photo : les bouteilles du reçu entrent au cellier d'un coup.
+- « Voir sur SAQ.com » : un simple lien qui retrouve la bouteille par son code-barres ou son code SAQ.
+- « Ça va avec mon plat? » et impressions dictées remises au propre.
 - Accueil avec un gros bouton « Scanner une bouteille » (la caméra ne s'ouvre plus d'elle-même). « Mes vins » montre tout, avec des filtres (Aimés, Correct, Pas aimés, Pas encore goûtés, À trouver); « Voir mon cellier » en bas montre les bouteilles à la maison (jamais goûtées et déjà goûtées). À trouver : tes envies, jamais une bouteille que tu as.
 - Avec la clé Claude, l'image prise au scan sert à reconnaître la bouteille : souvent, plus de photo à prendre. « J'en ouvre une » retire une bouteille du cellier et demande le verdict si elle n'avait jamais été goûtée.
 - Produit inconnu : photo de l'étiquette, nom confirmé (mots lus sur la photo, sur le téléphone), puis verdict.

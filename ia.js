@@ -8,6 +8,7 @@ export const MODELES = {
   'claude-haiku-5-5': 'Haiku 5.5 : économique, un peu moins précis',
 };
 export const MODELE_DEFAUT = 'claude-sonnet-5-5';
+export const MODELE_RAPIDE = 'claude-haiku-5-5';
 const COULEUR_MOT = { rouge: 'rouge', blanc: 'blanc', rose: 'rosé', bulles: 'mousseux (bulles)' };
 const ligneCouleur = p => (COULEUR_MOT[p.couleur] ? `Couleur : ${COULEUR_MOT[p.couleur]}` : '');
 
@@ -19,11 +20,11 @@ function versBase64(buffer) {
 }
 
 /** Réduit la photo (moins de jetons, réponse plus rapide). Renvoie du base64 JPEG ou null. */
-async function photoPourIa(photo) {
+async function photoPourIa(photo, max = 1000) {
   if (!photo || !photo.donnees) return null;
   try {
     const bitmap = await createImageBitmap(new Blob([photo.donnees], { type: photo.type || 'image/jpeg' }));
-    const e = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+    const e = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
     const c = document.createElement('canvas');
     c.width = Math.round(bitmap.width * e);
     c.height = Math.round(bitmap.height * e);
@@ -327,6 +328,163 @@ export async function lireEtiquette({ cle, modele, photo }) {
     couleur: COULEUR_MOT[o.couleur] ? o.couleur : '',
     categorie: ['vin', 'biere', 'cidre', 'autre'].includes(o.categorie) ? o.categorie : '',
   };
+}
+
+// ---------- Fiche complète en un seul appel : description, accords, service et garde ----------
+const SYSTEME_FICHE = `Tu prépares la fiche d'une bouteille précise pour le carnet d'un amateur de vin québécois.
+Cherche sur le web, pour CE vin précis (producteur, cuvée, millésime) : la fiche technique du producteur sur son site officiel, la fiche du produit à la SAQ, et au besoin un critique ou un guide spécialisé (James Suckling, Wine Spectator, Decanter, Jancis Robinson, le Guide Hachette des vins, Chacun son vin). Trois recherches au plus. Évite les forums, les réseaux sociaux et les sites de vente sans contenu d'expert; Vivino seulement pour l'impression générale des buveurs, en le disant.
+Fais tes recherches d'abord, sans rien écrire avant. Ensuite, écris exactement trois parties, en français du Québec, chacune précédée de sa balise seule sur sa ligne, sans rien avant ni après :
+[DESCRIPTION]
+Trois ou quatre phrases : ce que c'est (région, appellation, cépages), le nez, la bouche, la structure. Résume dans tes propres mots et dis d'où ça vient (« selon le producteur… »). Ne recopie jamais une note de dégustation mot pour mot. Si tu ne trouves rien de fiable sur ce vin, commence par « Estimation : » et décris ce que l'appellation et le style laissent attendre.
+[ACCORDS]
+Exactement cinq lignes « Plat : raison courte » (la raison en moins de quinze mots) : un plat du quotidien au Québec (tourtière, ragoût de boulettes, pâté au saumon, sauce à spaghetti, poulet rôti, pizza maison et bien d'autres; pas le pâté chinois par défaut), trois plats pour recevoir, variés, puis un fromage québécois si possible. Pars de ce que suggèrent le producteur ou la SAQ quand tu le trouves, et dis-le dans la raison.
+[SERVICE]
+Exactement quatre lignes :
+Température : ...
+Carafe : ...
+Garde : ...
+Meilleur moment : ...
+Pour une ligne de service sans source fiable, commence le détail par « Estimation : ».
+N'invente jamais une source, un prix ni un chiffre. Pas de markdown. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Range les segments cités par partie ([DESCRIPTION], [ACCORDS], [SERVICE]), chacune avec ses propres sources. */
+function decouperFiche(segments, sources) {
+  const parts = { DESCRIPTION: [], ACCORDS: [], SERVICE: [] };
+  let cur = null;
+  for (const seg of segments) {
+    const re = /\[(DESCRIPTION|ACCORDS|SERVICE)\]/g;
+    let last = 0;
+    let m;
+    const morceaux = [];
+    while ((m = re.exec(seg.t))) { morceaux.push({ sec: cur, t: seg.t.slice(last, m.index), c: [] }); cur = m[1]; last = m.index + m[0].length; }
+    morceaux.push({ sec: cur, t: seg.t.slice(last), c: seg.c || [] });
+    for (const mo of morceaux) if (mo.sec && mo.t) parts[mo.sec].push(mo);
+  }
+  const out = {};
+  for (const [k, segs] of Object.entries(parts)) {
+    const utilisees = [];
+    const map = new Map();
+    const remap = segs.map(x => ({
+      t: x.t,
+      c: x.c.filter(i => sources[i]).map(i => { if (!map.has(i)) { map.set(i, utilisees.length); utilisees.push(sources[i]); } return map.get(i); }),
+    }));
+    if (remap.length) {
+      remap[0].t = remap[0].t.replace(/^\s+/, '');
+      remap[remap.length - 1].t = remap[remap.length - 1].t.replace(/\s+$/, '');
+    }
+    out[k] = { segments: remap.filter(x => x.t || x.c.length), sources: utilisees };
+  }
+  return out;
+}
+
+/** Description, accords, service et garde en un seul appel avec recherche web (Haiku par défaut). */
+export async function ficheComplete({ cle, modele, produit, photo }) {
+  const contenu = [];
+  const image = await photoPourIa(photo);
+  if (image) contenu.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } });
+  const code = (produit.codes || [])[0];
+  const lignes = [
+    `Vin : ${produit.nom || '(nom inconnu, lis-le sur l\'étiquette)'}`,
+    produit.producteur ? `Producteur : ${produit.producteur}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : 'Millésime : inconnu',
+    `Catégorie : ${produit.categorie || 'vin'}`,
+    ligneCouleur(produit),
+    code ? `Code-barres (GTIN) : ${code.padStart(14, '0')}` : '',
+    produit.codeSAQ ? `Code SAQ : ${produit.codeSAQ}` : '',
+    image ? 'La photo montre la bouteille : sers-t\'en pour bien l\'identifier.' : '',
+  ].filter(Boolean);
+  contenu.push({ type: 'text', text: lignes.join('\n') });
+  const r = await rechercher(cle, {
+    model: modele || MODELE_RAPIDE,
+    max_tokens: 3500,
+    system: SYSTEME_FICHE,
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, blocked_domains: SITES_EXCLUS }],
+    messages: [{ role: 'user', content: contenu }],
+  });
+  const p = decouperFiche(r.segments, r.sources);
+  const texteDe = x => x.segments.map(y => y.t).join('');
+  const description = { ...p.DESCRIPTION, texte: sansTirets(texteDe(p.DESCRIPTION)).replace(/\s+/g, ' ').trim() };
+  const accords = { ...p.ACCORDS, texte: lignesAccords(sansTirets(texteDe(p.ACCORDS))) };
+  const service = p.SERVICE;
+  if (!description.texte && !accords.texte && !texteDe(service).trim()) throw new Error("Claude n'a pas rendu de fiche lisible : réessaie.");
+  return { description, accords, service };
+}
+
+// ---------- Reçu de la SAQ en photo ----------
+const SYSTEME_RECU = `Tu lis la photo d'un reçu de caisse de la SAQ (Société des alcools du Québec) pour remplir le cellier d'un amateur de vin.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"articles": [{"nom": "...", "codeSAQ": "...", "quantite": 1, "prix": "...", "couleur": "rouge", "categorie": "vin"}]}
+Un article par produit acheté (additionne les quantités d'un même produit). « nom » : le nom du produit en casse normale, en développant les abréviations du reçu seulement si tu es sûr; sinon garde-les. « codeSAQ » : le code du produit imprimé sur le reçu (souvent 5 à 8 chiffres), ou "". « quantite » : un entier. « prix » : le prix unitaire tel qu'imprimé, ou "". « couleur » : "rouge", "blanc", "rose", "bulles" ou "" si tu ne sais pas. « categorie » : "vin", "biere", "cidre" ou "autre".
+Ignore les sacs, les consignes, les rabais, les taxes, les totaux et les lignes de paiement. Si la photo n'est pas un reçu lisible, réponds {"articles": []}. N'invente jamais un article. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+/** Lit un reçu SAQ. photo : { donnees, type }. Renvoie [{ nom, codeSAQ, quantite, prix, couleur, categorie }]. */
+export async function lireRecu({ cle, modele, photo }) {
+  const image = await photoPourIa(photo, 1600);
+  if (!image) throw new Error('Photo illisible.');
+  const texte = await appeler(cle, {
+    model: modele || MODELE_RAPIDE,
+    max_tokens: 2000,
+    system: SYSTEME_RECU,
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+      { type: 'text', text: 'Lis ce reçu.' },
+    ] }],
+  });
+  const m = texte.match(/\{[\s\S]*\}/);
+  let o = null;
+  try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+  if (!o || !Array.isArray(o.articles)) throw new Error("Claude n'a pas pu lire le reçu.");
+  return o.articles.map(a => ({
+    nom: sansTirets(String(a.nom || '')).slice(0, 80),
+    codeSAQ: (String(a.codeSAQ || '').match(/\d{4,9}/) || [''])[0],
+    quantite: Math.max(1, Math.min(48, parseInt(a.quantite, 10) || 1)),
+    prix: String(a.prix || '').slice(0, 12),
+    couleur: COULEUR_MOT[a.couleur] ? a.couleur : '',
+    categorie: ['vin', 'biere', 'cidre', 'autre'].includes(a.categorie) ? a.categorie : 'vin',
+  })).filter(a => a.nom);
+}
+
+// ---------- Impressions dictées, remises au propre ----------
+const SYSTEME_PROPRE = `Tu remets au propre des notes de dégustation dictées à voix haute par un amateur de vin québécois.
+Corrige les erreurs de dictée évidentes (mots mal entendus, noms de cépages ou de régions mal écrits), la ponctuation et les majuscules. Garde ses mots, son ton et son ordre d'idées : n'ajoute rien, ne résume pas, n'embellis pas. Réponds seulement par le texte corrigé, sans guillemets ni commentaire. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+export async function mettreAuPropre({ cle, texte }) {
+  const t = await appeler(cle, {
+    model: MODELE_RAPIDE,
+    max_tokens: 1500,
+    system: SYSTEME_PROPRE,
+    messages: [{ role: 'user', content: texte }],
+  });
+  return sansTirets(t);
+}
+
+// ---------- « Ça va avec mon plat? » ----------
+const SYSTEME_PLAT = `Tu dis à un amateur de vin québécois si une bouteille précise ira avec ce qu'il mange ce soir.
+Réponds uniquement par un objet JSON sur une seule ligne, sans rien avant ni après :
+{"note": "bon", "texte": "..."}
+« note » vaut "bon" (très bon accord), "possible" (ça peut aller) ou "eviter" (mauvais accord). « texte » : deux phrases au plus, en français du Québec, chaleureuses : pourquoi, et un conseil concret pour ce soir (température, carafe, ou un petit ajustement au plat). Appuie-toi sur la description et les accords fournis quand il y en a. N'utilise jamais le tiret long ni le demi-tiret.`;
+
+export async function accordPlat({ cle, produit, plat }) {
+  const lignes = [
+    `Vin : ${produit.nom || '(inconnu)'}`,
+    produit.producteur ? `Producteur : ${produit.producteur}` : '',
+    produit.millesime ? `Millésime : ${produit.millesime}` : '',
+    ligneCouleur(produit),
+    produit.description ? `Description : ${produit.description}` : '',
+    produit.accords ? `Accords déjà suggérés : ${produit.accords.replace(/\n/g, '; ')}` : '',
+    `Ce soir, il mange : ${plat}`,
+  ].filter(Boolean);
+  const texte = await appeler(cle, {
+    model: MODELE_RAPIDE,
+    max_tokens: 500,
+    system: SYSTEME_PLAT,
+    messages: [{ role: 'user', content: lignes.join('\n') }],
+  });
+  const m = texte.match(/\{[\s\S]*\}/);
+  let o = null;
+  try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+  if (!o) return { note: 'possible', texte: sansTirets(texte).slice(0, 300) };
+  return { note: ['bon', 'possible', 'eviter'].includes(o.note) ? o.note : 'possible', texte: sansTirets(String(o.texte || '')).slice(0, 400) };
 }
 
 // ---------- J'ouvre quoi ce soir? ----------

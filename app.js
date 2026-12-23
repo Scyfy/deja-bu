@@ -4,7 +4,7 @@ import * as scan from './scanner.js';
 import * as ocr from './ocr.js';
 import * as ia from './ia.js';
 
-const VERSION = '0.11.1';
+const VERSION = '0.12.0';
 const OCR_VERSION = 'fra-7';
 
 const VERDICTS = {
@@ -731,9 +731,9 @@ async function fichierVersImage(fichier) {
   });
 }
 
-async function compresser(source) {
+async function compresser(source, max = 1280) {
   const l = source.width, h = source.height;
-  const e = Math.min(1, 1280 / Math.max(l, h));
+  const e = Math.min(1, max / Math.max(l, h));
   const c = document.createElement('canvas');
   c.width = Math.round(l * e);
   c.height = Math.round(h * e);
@@ -763,7 +763,11 @@ async function recevoirPhoto(source, { auto = false } = {}) {
     f.ocrEtat = 'ia';
     majSuggestions();
     try {
-      const lu = await ia.lireEtiquette({ cle, modele: PREF.get('modeleIA', ia.MODELE_DEFAUT), photo: { donnees: await blob.arrayBuffer(), type: blob.type } });
+      const photoIa = { donnees: await blob.arrayBuffer(), type: blob.type };
+      let lu = await ia.lireEtiquette({ cle, modele: ia.MODELE_RAPIDE, photo: photoIa });
+      // Haiku d'abord (près de 20 fois moins cher); le modèle choisi seulement s'il ne reconnaît pas la bouteille.
+      const modeleChoisi = PREF.get('modeleIA', ia.MODELE_DEFAUT);
+      if (!lu.nom && modeleChoisi !== ia.MODELE_RAPIDE && etat.form === f && f.jeton === jeton) lu = await ia.lireEtiquette({ cle, modele: modeleChoisi, photo: photoIa });
       if (etat.form !== f || f.jeton !== jeton) return;
       if (lu.nom) {
         // On ne touche jamais à ce que tu as déjà tapé.
@@ -848,6 +852,7 @@ async function enregistrerForm(verdict, ou = null) {
       await persister(p, photos);
       PREF.set('categorie', f.categorie);
       if (etat.rafale) etat.rafaleCompte += 1;
+      if (p.nom) enfilerFiche(p.id);
       terminerForm(f, p, 'Ajouté');
     } else {
       const p = etat.parId.get(f.id);
@@ -898,7 +903,7 @@ async function lierAuProduit(id) {
 
 // ---------- Rendu : carnet ----------
 function texteRecherche(p) {
-  return norm([p.nom, p.producteur, p.note, p.description, p.accords, p.millesime, CATEGORIES[p.categorie], COULEURS[p.couleur], (p.codes || []).join(' ')].join(' '));
+  return norm([p.nom, p.producteur, p.note, p.description, p.accords, p.millesime, CATEGORIES[p.categorie], COULEURS[p.couleur], p.codeSAQ, (p.codes || []).join(' ')].join(' '));
 }
 
 function filtrerTexte() {
@@ -999,6 +1004,56 @@ function majRappel() {
   } else el.innerHTML = '';
 }
 
+// ---------- Fiche automatique : description, accords, service et garde après l'ajout ----------
+const fileFiches = [];
+let ficheEnCours = null;
+const ficheAutoActive = () => !!PREF.get('cleIA', '') && PREF.get('ficheAuto', true);
+const ficheEnAttente = id => ficheEnCours === id || fileFiches.includes(id);
+
+function enfilerFiche(id) {
+  if (!ficheAutoActive() || ficheEnAttente(id)) return;
+  fileFiches.push(id);
+  traiterFiches();
+}
+
+async function traiterFiches() {
+  if (ficheEnCours || !fileFiches.length) return;
+  const id = fileFiches.shift();
+  const p = etat.parId.get(id);
+  if (!p || !p.nom || (p.description && p.accords && p.service)) { traiterFiches(); return; }
+  if (!navigator.onLine) { fileFiches.unshift(id); window.addEventListener('online', () => traiterFiches(), { once: true }); return; }
+  ficheEnCours = id;
+  if (etat.ecran === 'fiche' && etat.courant === id) rendreFiche();
+  try {
+    const photo = p.photoId ? await bd.lirePhoto(p.photoId) : null;
+    const r = await ia.ficheComplete({ cle: PREF.get('cleIA', ''), produit: p, photo });
+    const le = maintenant();
+    if (r.description.texte && !p.description) {
+      p.description = r.description.texte;
+      p.descriptionIA = true;
+      p.descriptionSourcee = { segments: r.description.segments, sources: r.description.sources, le };
+    }
+    if (r.accords.texte && !p.accords) {
+      p.accords = r.accords.texte;
+      p.accordsSources = { segments: r.accords.segments, sources: r.accords.sources, le };
+    }
+    if (r.service.segments.length && !(p.service && p.service.segments && p.service.segments.length)) {
+      p.service = { segments: r.service.segments, sources: r.service.sources, le };
+    }
+    p.majLe = le;
+    await persister(p);
+  } catch (e) {
+    console.warn('Fiche automatique', e);
+    etat.iaErreur = { id, quoi: 'description', message: `Fiche automatique : ${e.message || e}` };
+  } finally {
+    ficheEnCours = null;
+    if (etat.ecran === 'fiche' && etat.courant === id) rendreFiche();
+    traiterFiches();
+  }
+}
+
+const attenteFiche = (p, titre) => `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}${ficheEnCours === p.id ? "Claude prépare la fiche : description, accords, service et garde… (jusqu'à 40 secondes)" : 'En attente : Claude prépare d\'abord une autre fiche.'}</p></div>`;
+
 // ---------- Rendu : accueil ----------
 function rendreAccueil() {
   const avecClaude = !!PREF.get('cleIA', '');
@@ -1048,12 +1103,14 @@ function rendreFiche() {
     ${aMaison(p) ? `<button class="btn btn-plein btn-large" data-action="fiche-ouvrir-une">${ico('verre')}J'en ouvre une</button>`
       : `<button class="btn btn-contour btn-large envie${p.envie ? ' actif' : ''}" data-action="ranger" data-ou="trouver">${ico('cible')}${p.envie ? 'Sur ma liste À trouver (retirer)' : 'Ajouter à À trouver'}</button>`}
     ${blocImpressions(p, brouillon)}
+    ${p.categorie === 'vin' && lienSaq(p) ? `<a class="btn btn-contour btn-large lien-saq" href="${esc(lienSaq(p))}" target="_blank" rel="noopener">${ico('recherche')}Voir sur SAQ.com</a>` : ''}
     ${PREF.get('cleIA', '') || p.description || p.accords || (p.service && p.service.segments) ? `${blocDescription(p)}
     ${blocAccords(p)}
     ${blocService(p)}` : `<div class="section"><h3>Aide de Claude</h3><p class="petit" style="margin:0">Description, accords et garde du vin, avec sources : possible avec une clé Claude, à mettre dans Réglages. Facultatif.</p></div>`}
     <details class="plus details-tech"><summary>Codes-barres et historique</summary>
     <div class="section"><h3>Codes-barres</h3>
       <div class="codes">${(p.codes || []).map(c => `<button class="code" data-action="fiche-retirer-code" data-code="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="petit">Aucun code : ajouté de mémoire.</span>'}</div>
+      ${p.codeSAQ ? `<p class="petit" style="margin:6px 0 0">Code SAQ : ${esc(p.codeSAQ)}</p>` : ''}
       <button class="btn btn-contour btn-large" style="margin-top:10px" data-action="fiche-ajouter-code">${ico('code')}Ajouter un code-barres</button>
       <p class="petit" style="margin:6px 0 0">Un même vin peut changer de code d'un millésime à l'autre. Touche un code pour le retirer.</p>
     </div>
@@ -1076,7 +1133,8 @@ function blocImpressions(p, brouillon) {
     const texte = brouillon !== null && brouillon !== undefined ? brouillon : p.note || '';
     return `<div class="section"><h3>Mes impressions</h3>
       <textarea id="fiche-impressions" class="zone-impressions" rows="6" maxlength="2000" placeholder="Ce que t'en as pensé : nez, bouche, avec quoi, chez qui. Le micro du clavier marche aussi.">${esc(texte)}</textarea>
-      <div class="rangee-petite"><button class="btn-texte fort" data-action="impressions-enregistrer">Enregistrer</button><button class="btn-texte" data-action="impressions-annuler">Annuler</button></div></div>`;
+      <div class="rangee-petite"><button class="btn-texte fort" data-action="impressions-enregistrer">Enregistrer</button><button class="btn-texte" data-action="impressions-annuler">Annuler</button>${PREF.get('cleIA', '') ? `<button class="btn-texte" data-action="impressions-propre">${ico('etincelle')}Mettre au propre</button>` : ''}</div>
+      <p class="petit" style="margin:4px 0 0">Astuce : touche le micro du clavier et parle. « Mettre au propre » corrige la dictée sans changer tes mots.</p></div>`;
   }
   if (p.note) {
     return `<div class="section"><h3>Mes impressions</h3><p class="fiche-note">${esc(p.note).replace(/\n/g, '<br>')}</p>
@@ -1113,6 +1171,7 @@ function listeSources(sources) {
 
 function blocService(p) {
   const titre = '<h3>Service et garde <span class="marque-ia">avec sources</span></h3>';
+  if (!(p.service && p.service.segments) && ficheEnAttente(p.id)) return `<div class="section">${titre}</div>`;
   if (etat.iaServiceEnCours === p.id) {
     return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude fouille les sites spécialisés… (jusqu'à 30 secondes)</p></div>`;
   }
@@ -1136,10 +1195,20 @@ function blocService(p) {
     <p class="petit" style="margin:6px 0 0">Température, carafe, potentiel de garde, moment idéal : Claude cherche chez le producteur, les critiques et les guides, et cite ses sources. Quelques sous par recherche.</p></div>`;
 }
 
+function blocPlat(p) {
+  if (!PREF.get('cleIA', '')) return '';
+  const r = etat.accordPlat && etat.accordPlat.id === p.id ? etat.accordPlat : null;
+  const reponse = !r ? '' : r.attente
+    ? `<p class="fiche-description attente">${ico('verre')}Claude réfléchit à « ${esc(r.plat)} »…</p>`
+    : `<div class="reponse-plat ${esc(r.note)}"><b>${{ bon: 'Très bon accord', possible: 'Ça peut aller', eviter: 'À éviter' }[r.note] || ''}</b> avec ${esc(r.plat)}. ${esc(r.texte)}</div>`;
+  return `<div class="plat-soir"><input id="plat-soir" type="text" autocomplete="off" enterkeyhint="go" maxlength="80" placeholder="Ce soir, je mange…" value="${r ? esc(r.plat) : ''}"><button class="btn btn-plein" data-action="accord-plat">Ça va avec?</button></div>${reponse}`;
+}
+
 function blocAccords(p) {
   const as = p.accordsSources;
   const marque = !p.accords ? 'avec sources' : p.accordsCorriges ? 'corrigés par toi' : as ? 'avec sources' : 'sans sources';
   const titre = `<h3>Accords (IA) <span class="marque-ia">${marque}</span></h3>`;
+  if (!p.accords && ficheEnAttente(p.id)) return `<div class="section">${titre}</div>`;
   if (etat.iaAccordsEnCours === p.id) {
     return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude regarde ce que suggèrent le producteur et la SAQ… (jusqu'à 30 secondes)</p></div>`;
   }
@@ -1156,12 +1225,19 @@ function blocAccords(p) {
       ? (sources ? `<ol class="sources">${sources}</ol><p class="petit">Cherché le ${dateCourte(as.le)}. Les lignes sans numéro viennent du jugement de Claude.</p>`
         : '<p class="petit">Ni le producteur ni la SAQ ne suggèrent d\'accords trouvables pour ce vin : ces cinq viennent du jugement de Claude.</p>')
       : p.accordsCorriges ? '' : '<p class="petit">Proposés de mémoire par Claude, sans recherche. « Refaire avec sources » pour partir des suggestions du producteur et de la SAQ.</p>';
-    return `<div class="section">${titre}<ul class="accords">${items}</ul>${pied}
+    return `<div class="section">${titre}${blocPlat(p)}<ul class="accords">${items}</ul>${pied}
       <div class="rangee-petite"><button class="btn-texte" data-action="ia-accords">${ico('recherche')}${as ? 'Refaire' : 'Refaire avec sources'}</button><button class="btn-texte" data-action="fiche-modifier">Corriger</button><button class="btn-texte" data-action="ia-accords-effacer">Effacer</button></div></div>`;
   }
-  return `<div class="section">${titre}${erreurIa(p, 'accords')}
+  return `<div class="section">${titre}${erreurIa(p, 'accords')}${blocPlat(p)}
     <button class="btn btn-contour btn-large" data-action="ia-accords">${ico('recherche')}Chercher des accords</button>
     <p class="petit" style="margin:6px 0 0">Un plat du quotidien, trois pour recevoir, un fromage. Claude part de ce que suggèrent le producteur et la SAQ pour ce vin, l'adapte à nos plats et complète. Quelques sous.</p></div>`;
+}
+
+function lienSaq(p) {
+  if (p.codeSAQ) return `https://www.saq.com/fr/${encodeURIComponent(p.codeSAQ)}`;
+  const c = (p.codes || [])[0];
+  if (c) return `https://www.saq.com/fr/catalogsearch/result/?q=${c.length === 13 && c.startsWith('0') ? c.slice(1) : c}`;
+  return p.nom ? `https://www.saq.com/fr/catalogsearch/result/?q=${encodeURIComponent(p.nom)}` : '';
 }
 
 function blocDescription(p) {
@@ -1170,6 +1246,7 @@ function blocDescription(p) {
     : !p.descriptionIA ? '<span class="marque-ia">corrigée par toi</span>'
     : ds ? '<span class="marque-ia">avec sources</span>' : '<span class="marque-ia">sans sources</span>';
   const titre = `<h3>Description (IA) ${marque}</h3>`;
+  if (!p.description && ficheEnAttente(p.id)) return attenteFiche(p, titre);
   if (etat.iaEnCours === p.id) {
     return `<div class="section">${titre}<p class="fiche-description attente">${ico('recherche')}Claude fouille la fiche du producteur, la SAQ et les critiques… (jusqu'à 30 secondes)</p></div>`;
   }
@@ -1236,7 +1313,8 @@ function rendreReglages() {
         <button class="btn-texte btn-danger" style="justify-content:center" data-action="ia-cle-effacer">Retirer la clé de ce téléphone</button>`
       : `<input id="r-cle" class="champ-cle" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Colle ta clé ici (sk-ant-…)">
         <button class="btn btn-plein" data-action="ia-cle-enregistrer">Enregistrer la clé</button>`}
-      <label class="bascule"><span>Claude lit l'étiquette et remplit le nom (moins de 1 ¢ par photo)</span><input type="checkbox" id="r-lecture-ia"${PREF.get('lectureIA', true) ? ' checked' : ''}></label>
+      <label class="bascule"><span>Claude lit l'étiquette et remplit le nom (une fraction de cent par photo)</span><input type="checkbox" id="r-lecture-ia"${PREF.get('lectureIA', true) ? ' checked' : ''}></label>
+      <label class="bascule"><span>Fiche automatique après l'ajout : description, accords, service et garde, avec sources (environ 2 à 3 ¢ par nouvelle bouteille)</span><input type="checkbox" id="r-fiche-auto"${PREF.get('ficheAuto', true) ? ' checked' : ''}></label>
       <select id="r-modele">${Object.entries(ia.MODELES).map(([id, l]) => `<option value="${id}"${id === modeleIA ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
     </div>
     <div class="bloc">
@@ -1323,9 +1401,9 @@ async function exporter() {
 
 async function exporterCsv() {
   const cell = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'couleur', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'sources_accords', 'service_et_garde', 'a_la_maison', 'a_trouver', 'codes', 'ajoute_le', 'modifie_le']];
+  const lignes = [['nom', 'producteur', 'verdict', 'millesime', 'categorie', 'couleur', 'mes_impressions', 'description_ia', 'sources_description', 'accords_ia', 'sources_accords', 'service_et_garde', 'a_la_maison', 'a_trouver', 'code_saq', 'codes', 'ajoute_le', 'modifie_le']];
   for (const p of etat.produits) {
-    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, COULEURS[p.couleur] || '', p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
+    lignes.push([p.nom, p.producteur, goutee(p) ? VERDICTS[p.verdict].mot : '', p.millesime, CATEGORIES[p.categorie] || p.categorie, COULEURS[p.couleur] || '', p.note, p.description, ((p.descriptionIA && p.descriptionSourcee && p.descriptionSourcee.sources) || []).map(s => s.url).join(' '), p.accords, ((p.accordsSources && p.accordsSources.sources) || []).map(s => s.url).join(' '), texteService(p.service), p.maison || 0, aTrouver(p) ? 'oui' : '', p.codeSAQ || '', (p.codes || []).join(' '), (p.creeLe || '').slice(0, 10), (p.majLe || '').slice(0, 10)]);
   }
   const csv = '\ufeff' + lignes.map(l => l.map(cell).join(';')).join('\r\n');
   await livrer(new File([csv], `deja-bu-${dateFichier()}.csv`, { type: 'text/csv' }), 'Tableau');
@@ -1373,7 +1451,7 @@ function feuille(html, actions, { haut = false } = {}) {
     if (!b && e.target !== f) return;
     const nom = b ? b.dataset.feuille : 'non';
     const valeurs = {};
-    $('#feuille-boite').querySelectorAll('input').forEach(i => { valeurs[i.name || i.id] = i.value; });
+    $('#feuille-boite').querySelectorAll('input').forEach(i => { valeurs[i.name || i.id] = i.type === 'checkbox' ? i.checked : i.value; });
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     fermer();
     if (actions[nom]) actions[nom](valeurs, b);
@@ -1391,6 +1469,58 @@ function toast(html, ms = 2400) {
 
 function toastVerdict(p, prefixe) {
   toast(`${pastille(p)}<span>${esc(prefixe)} : ${esc(nomDe(p))}</span>`, 2600);
+}
+
+async function lireRecu(fichier) {
+  const cle = PREF.get('cleIA', '');
+  if (!cle) { toast("Le reçu se lit avec Claude : ajoute d'abord ta clé dans Réglages.", 3500); return; }
+  feuille(`<h2>Reçu de la SAQ</h2><p class="fiche-description attente">${ico('etincelle')}Claude lit le reçu…</p>`, {});
+  let articles;
+  try {
+    const { blob } = await compresser(await fichierVersImage(fichier), 1800);
+    articles = await ia.lireRecu({ cle, photo: { donnees: await blob.arrayBuffer(), type: blob.type } });
+  } catch (e) {
+    feuille(`<h2>Reçu de la SAQ</h2><p class="erreur-ia">${esc(e.message || e)}</p><button class="btn btn-contour" data-feuille="non">Fermer</button>`, {});
+    return;
+  }
+  if (!articles.length) {
+    feuille(`<h2>Reçu de la SAQ</h2><p>Aucune bouteille lisible sur cette photo. Reprends-la à plat, bien éclairée, le reçu en entier.</p><button class="btn btn-contour" data-feuille="non">Fermer</button>`, {});
+    return;
+  }
+  const n = articles.reduce((s, x) => s + x.quantite, 0);
+  feuille(`<h2>Reçu de la SAQ</h2><p>${bouteilles(n)} trouvée${n > 1 ? 's' : ''}. Décoche ce qui n'est pas pour ton cellier.</p>
+    <ul class="liste-recu">${articles.map((x, i) => `<li><label><input type="checkbox" name="r${i}"${x.categorie === 'autre' ? '' : ' checked'}><span><b>${esc(x.nom)}</b><small>${[x.quantite > 1 ? `${x.quantite} bouteilles` : '1 bouteille', COULEURS[x.couleur] || '', x.prix ? (/\$/.test(x.prix) ? x.prix : `${x.prix} $`) : '', x.codeSAQ ? `code ${x.codeSAQ}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span></label></li>`).join('')}</ul>
+    <button class="btn btn-plein" data-feuille="ajouter">${ico('verre')}Ajouter au cellier</button>
+    ${ficheAutoActive() ? '<p class="petit">Claude préparera ensuite la fiche de chaque nouvelle bouteille, une à la fois (environ 2 ¢ chacune).</p>' : ''}
+    <button class="btn btn-contour" data-feuille="non">Annuler</button>`, {
+    ajouter: async v => {
+      let ajoutees = 0;
+      const nouvelles = [];
+      for (const [i, x] of articles.entries()) {
+        if (!v[`r${i}`]) continue;
+        const existant = etat.produits.find(p => (x.codeSAQ && p.codeSAQ === x.codeSAQ) || norm(p.nom) === norm(x.nom));
+        if (existant) {
+          ajouterMaison(existant, x.quantite);
+          if (x.codeSAQ && !existant.codeSAQ) existant.codeSAQ = x.codeSAQ;
+          await persister(existant);
+        } else {
+          const t = maintenant();
+          const p = {
+            id: uid(), nom: x.nom, producteur: '', millesime: '', note: '', categorie: x.categorie, couleur: x.couleur,
+            description: '', descriptionIA: false, accords: '', verdict: null, codes: [], codeSAQ: x.codeSAQ, photoId: null, vignette: null,
+            maison: x.quantite, creeLe: t, majLe: t, verdictLe: null, historique: [],
+          };
+          await persister(p);
+          nouvelles.push(p.id);
+        }
+        ajoutees += x.quantite;
+      }
+      toast(`${bouteilles(ajoutees)} ajoutée${ajoutees > 1 ? 's' : ''} au cellier.`, 3000);
+      nouvelles.forEach(enfilerFiche);
+      etat.onglet = 'cellier';
+      aller('carnet');
+    },
+  });
 }
 
 function lancerInventaire() {
@@ -1450,6 +1580,8 @@ const ACTIONS = {
       toast(cellier ? 'Inventaire : chaque scan ajoute une bouteille au cellier.' : 'On enchaîne les ajouts.', 3000);
     };
     feuille(`<h2>Plusieurs bouteilles</h2>
+      ${PREF.get('cleIA', '') ? `<button class="btn btn-plein" data-feuille="recu">${ico('camera')}Photo de mon reçu de la SAQ</button>
+      <p class="petit">Toutes les bouteilles du reçu entrent au cellier d'un coup.</p>` : ''}
       <button class="btn btn-plein" data-feuille="cellier">${ico('verre')}Compter les bouteilles de ma cave</button>
       <p class="petit">Chaque bouteille scannée compte pour une au cellier. Deux bouteilles pareilles : scanne-la deux fois, à quelques secondes d'intervalle.</p>
       <button class="btn btn-contour" data-feuille="carnet">${ico('rafale')}Noter plusieurs vins goûtés</button>
@@ -1457,6 +1589,7 @@ const ACTIONS = {
       <button class="btn-texte" style="justify-content:center" data-feuille="non">Annuler</button>`, {
       carnet: () => lancer(false),
       cellier: () => lancer(true),
+      recu: () => $('#input-recu').click(),
     });
   },
   'memoire': () => ouvrirForm({ source: etat.ecran === 'carnet' ? 'carnet' : etat.ecran === 'accueil' ? 'accueil' : 'memoire' }),
@@ -1606,6 +1739,33 @@ const ACTIONS = {
     if (z) z.value = (etat.parId.get(etat.courant) || {}).note || '';
     etat.editionImpressions = null;
     rendreFiche();
+  },
+  'impressions-propre': async el => {
+    const z = $('#fiche-impressions');
+    const texte = z ? z.value.trim() : '';
+    if (!texte) { toast("Dicte ou écris d'abord tes impressions."); return; }
+    el.disabled = true;
+    el.textContent = 'Claude corrige…';
+    try { z.value = await ia.mettreAuPropre({ cle: PREF.get('cleIA', ''), texte }); toast('Remis au propre : relis, puis Enregistrer.', 3000); }
+    catch (e) { toast(esc(e.message || e), 4000); }
+    finally { el.disabled = false; el.innerHTML = `${ico('etincelle')}Mettre au propre`; }
+  },
+  'accord-plat': async () => {
+    const p = etat.parId.get(etat.courant);
+    const champ = $('#plat-soir');
+    const plat = champ ? champ.value.trim() : '';
+    if (!p || !plat) { toast('Écris ce que tu manges ce soir.'); return; }
+    champ.blur();
+    etat.accordPlat = { id: p.id, plat, attente: true };
+    rendreFiche();
+    try {
+      const r = await ia.accordPlat({ cle: PREF.get('cleIA', ''), produit: p, plat });
+      etat.accordPlat = { id: p.id, plat, ...r };
+    } catch (e) {
+      etat.accordPlat = null;
+      toast(esc(e.message || e), 4000);
+    }
+    if (etat.ecran === 'fiche' && etat.courant === p.id) rendreFiche();
   },
   'impressions-enregistrer': async () => {
     const p = etat.parId.get(etat.courant);
@@ -1914,6 +2074,7 @@ function brancher() {
     rendreFiche();
   });
   surFichier('#input-import', importer);
+  surFichier('#input-recu', lireRecu);
 
   $('#reglages-contenu').addEventListener('change', async e => {
     if (e.target.id === 'r-camera') {
@@ -1923,6 +2084,9 @@ function brancher() {
     } else if (e.target.id === 'r-modele') {
       PREF.set('modeleIA', e.target.value);
       toast('Modèle choisi.');
+    } else if (e.target.id === 'r-fiche-auto') {
+      PREF.set('ficheAuto', e.target.checked);
+      toast(e.target.checked ? 'Claude remplira la fiche de chaque nouvelle bouteille.' : 'Fiche automatique coupée.');
     } else if (e.target.id === 'r-lecture-ia') {
       PREF.set('lectureIA', e.target.checked);
       toast(e.target.checked ? 'Claude lira les étiquettes.' : 'Lecture par Claude coupée.');

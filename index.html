@@ -41,7 +41,7 @@
       <button class="outil outil-claude" data-action="ouvrir-quoi"><span data-icone="verre"></span><span><b>J'ouvre quoi ce soir?</b><small>Claude choisit dans ton cellier selon ton menu</small></span></button>
       <button class="outil outil-claude" data-action="chasse"><span data-icone="cible"></span><span><b>À la SAQ : trouver pour un plat</b><small>Tu scannes, chaque bouteille s'allume en vert, jaune ou rouge</small></span></button>
       <button class="outil" data-action="memoire"><span data-icone="memoire"></span><span><b>Ajouter sans code-barres</b><small>Un vin goûté au resto ou chez des amis</small></span></button>
-      <button class="outil" data-action="rafale"><span data-icone="rafale"></span><span><b>Entrer plusieurs bouteilles</b><small>Compter les bouteilles de ta cave, une à la fois</small></span></button>
+      <button class="outil" data-action="rafale"><span data-icone="rafale"></span><span><b>Entrer plusieurs bouteilles</b><small>Ta cave, une à la fois, ou ton reçu de la SAQ en photo</small></span></button>
     </div>
   </div>
 </section>
@@ -188,6 +188,7 @@
   </header>
   <div id="reglages-contenu" class="reglages-defile"></div>
   <input id="input-import" type="file" accept="application/json,.json" hidden>
+  <input id="input-recu" type="file" accept="image/*" capture="environment" hidden>
 </section>
 
 <div id="feuille" class="feuille" hidden><div class="feuille-boite" id="feuille-boite"></div></div>
